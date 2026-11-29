@@ -2,6 +2,7 @@ pub mod annotations;
 pub mod batch_overlay;
 pub mod commands;
 pub mod document;
+mod page_filters;
 pub mod page_images;
 pub mod forms;
 pub mod outline;

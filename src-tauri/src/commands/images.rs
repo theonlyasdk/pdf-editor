@@ -96,9 +96,12 @@ pub async fn preview_page_filter(
             bitmap
         };
         let png = if let Some(filter) = filter {
-            let mut rgba = bitmap.rgba().to_vec();
-            for pixel in rgba.chunks_exact_mut(4) {
-                let rgb = filter.pixel(pixel);
+            let original = bitmap.rgba();
+            let colors = filter
+                .colors(bitmap.width, bitmap.height, original)
+                .map_err(|error| error.to_string())?;
+            let mut rgba = original.to_vec();
+            for (pixel, rgb) in rgba.chunks_exact_mut(4).zip(colors) {
                 pixel[..3].copy_from_slice(&rgb);
             }
             encode_png_rgba(bitmap.width, bitmap.height, &rgba)

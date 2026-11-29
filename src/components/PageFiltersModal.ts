@@ -5,6 +5,25 @@ import { resolvePageSelection, type PageScopeMode } from "./MergeSplitModal";
 import { toast } from "./Toast";
 import { icon } from "./ui/icon";
 
+type FilterKind = PageFilter["kind"];
+type Adjustment = { label: string; min: number; max: number; step?: number; initial: number };
+
+const FILTERS: Record<FilterKind, { label: string; adjustment?: Adjustment }> = {
+  threshold: { label: "Threshold (black and white)", adjustment: { label: "Threshold level", min: 0, max: 255, initial: 128 } },
+  grayscale: { label: "Grayscale" },
+  invert: { label: "Invert colors" },
+  brightness: { label: "Brightness", adjustment: { label: "Brightness", min: -100, max: 100, initial: 15 } },
+  contrast: { label: "Contrast", adjustment: { label: "Contrast", min: -100, max: 100, initial: 25 } },
+  saturation: { label: "Saturation", adjustment: { label: "Saturation", min: -100, max: 100, initial: 30 } },
+  gamma: { label: "Gamma", adjustment: { label: "Gamma", min: 0.2, max: 3, step: 0.05, initial: 1.25 } },
+  sepia: { label: "Sepia", adjustment: { label: "Strength", min: 0, max: 100, initial: 80 } },
+  temperature: { label: "Color temperature", adjustment: { label: "Temperature (cool to warm)", min: -100, max: 100, initial: 35 } },
+  posterize: { label: "Posterize", adjustment: { label: "Levels per channel", min: 2, max: 16, initial: 4 } },
+  clean_background: { label: "Clean background", adjustment: { label: "White point", min: 128, max: 255, initial: 224 } },
+  sharpen: { label: "Sharpen", adjustment: { label: "Strength", min: 0, max: 100, initial: 50 } },
+  despeckle: { label: "Despeckle", adjustment: { label: "Strength", min: 0, max: 100, initial: 100 } },
+};
+
 export class PageFiltersModalView {
   private dialog = document.createElement("dialog");
   private form: HTMLFormElement;
@@ -12,8 +31,12 @@ export class PageFiltersModalView {
   private filterSelect: HTMLSelectElement;
   private scopeSelect: HTMLSelectElement;
   private range: HTMLInputElement;
+  private adjustmentField: HTMLElement;
+  private adjustmentLabel: HTMLLabelElement;
   private levelSlider: HTMLInputElement;
   private levelNumber: HTMLInputElement;
+  private thresholdOptions: HTMLElement;
+  private adjustments = new Map<FilterKind, number>();
   private inverted: HTMLInputElement;
   private original: HTMLInputElement;
   private previewPage: HTMLInputElement;
@@ -45,19 +68,18 @@ export class PageFiltersModalView {
             <div class="page-filter-field">
               <label for="page-filter-kind">Filter</label>
               <select class="ui-input" id="page-filter-kind" aria-label="Filter">
-                <option value="threshold">Threshold (black and white)</option>
-                <option value="grayscale">Grayscale</option>
-                <option value="invert">Invert colors</option>
+                ${Object.entries(FILTERS).map(([kind, { label }]) => `<option value="${kind}">${label}</option>`).join("")}
               </select>
             </div>
-            <div data-threshold class="page-filter-field">
-              <label for="page-filter-level">Threshold level</label>
+            <div data-adjustment class="page-filter-field">
+              <label for="page-filter-level"></label>
               <div class="page-filter-level-row">
-                <input id="page-filter-level" class="ui-slider" type="range" min="0" max="255" value="128">
-                <input id="page-filter-level-number" class="ui-input" type="number" min="0" max="255" value="128"
-                  required aria-label="Threshold level value">
+                <input id="page-filter-level" class="ui-slider" type="range">
+                <input id="page-filter-level-number" class="ui-input" type="number" required>
               </div>
-              <label class="ui-check"><input id="page-filter-inverted" type="checkbox">Invert black and white</label>
+              <div data-threshold-options>
+                <label class="ui-check"><input id="page-filter-inverted" type="checkbox">Invert black and white</label>
+              </div>
             </div>
             <div class="page-filter-field">
               <label for="page-filter-scope">Apply to</label>
@@ -98,8 +120,11 @@ export class PageFiltersModalView {
     this.filterSelect = this.dialog.querySelector("#page-filter-kind")!;
     this.scopeSelect = this.dialog.querySelector("#page-filter-scope")!;
     this.range = this.dialog.querySelector("#page-filter-range")!;
+    this.adjustmentField = this.dialog.querySelector("[data-adjustment]")!;
+    this.adjustmentLabel = this.dialog.querySelector('label[for="page-filter-level"]')!;
     this.levelSlider = this.dialog.querySelector("#page-filter-level")!;
     this.levelNumber = this.dialog.querySelector("#page-filter-level-number")!;
+    this.thresholdOptions = this.dialog.querySelector("[data-threshold-options]")!;
     this.inverted = this.dialog.querySelector("#page-filter-inverted")!;
     this.original = this.dialog.querySelector("#page-filter-original")!;
     this.previewPage = this.dialog.querySelector("#page-filter-preview-page")!;
@@ -115,7 +140,7 @@ export class PageFiltersModalView {
     this.dialog.addEventListener("cancel", (event) => { if (this.busy) event.preventDefault(); });
     this.dialog.addEventListener("close", () => this.clearPreview());
     this.filterSelect.addEventListener("change", () => {
-      this.updateThresholdControls();
+      this.updateFilterControls();
       this.schedulePreview();
     });
     this.scopeSelect.addEventListener("change", () => {
@@ -128,12 +153,12 @@ export class PageFiltersModalView {
     });
     this.levelSlider.addEventListener("input", () => {
       this.levelNumber.value = this.levelSlider.value;
-      this.schedulePreview();
+      this.saveAdjustment();
     });
     this.levelNumber.addEventListener("input", () => {
       if (this.levelNumber.validity.valid) {
         this.levelSlider.value = this.levelNumber.value;
-        this.schedulePreview();
+        this.saveAdjustment();
       }
     });
     for (const input of [this.inverted, this.original, this.previewPage]) {
@@ -155,7 +180,7 @@ export class PageFiltersModalView {
     this.documentVersion = editorState.documentVersion;
     this.revision = doc.revision_id;
     this.filterSelect.value = "threshold";
-    this.levelSlider.value = this.levelNumber.value = "128";
+    this.adjustments.clear();
     this.inverted.checked = this.original.checked = false;
     const selected = editorState.selectedPages;
     this.scopeSelect.options[1].disabled = selected.size === 0;
@@ -167,7 +192,7 @@ export class PageFiltersModalView {
     this.previewPage.max = String(doc.page_count);
     this.previewPage.value = String(previewIndex + 1);
     this.range.value = "";
-    this.updateThresholdControls();
+    this.updateFilterControls();
     this.updateScopeControls();
     this.setError("");
     this.dialog.showModal();
@@ -178,10 +203,25 @@ export class PageFiltersModalView {
     return this.documentVersion === editorState.documentVersion && this.revision === editorState.doc?.revision_id;
   }
 
-  private updateThresholdControls() {
-    const threshold = this.filterSelect.value === "threshold";
-    this.dialog.querySelector<HTMLElement>("[data-threshold]")!.hidden = !threshold;
-    this.levelNumber.disabled = !threshold;
+  private updateFilterControls() {
+    const kind = this.filterSelect.value as FilterKind;
+    const { adjustment } = FILTERS[kind];
+    this.adjustmentField.hidden = this.levelNumber.disabled = !adjustment;
+    this.thresholdOptions.hidden = kind !== "threshold";
+    if (!adjustment) return;
+    this.adjustmentLabel.textContent = adjustment.label;
+    this.levelNumber.setAttribute("aria-label", `${adjustment.label} value`);
+    for (const input of [this.levelSlider, this.levelNumber]) {
+      input.min = String(adjustment.min);
+      input.max = String(adjustment.max);
+      input.step = String(adjustment.step ?? 1);
+      input.value = String(this.adjustments.get(kind) ?? adjustment.initial);
+    }
+  }
+
+  private saveAdjustment() {
+    this.adjustments.set(this.filterSelect.value as FilterKind, this.levelSlider.valueAsNumber);
+    this.schedulePreview();
   }
 
   private updateScopeControls() {
@@ -192,11 +232,11 @@ export class PageFiltersModalView {
   }
 
   private getFilter(): PageFilter {
-    switch (this.filterSelect.value) {
-      case "grayscale": return { kind: "grayscale" };
-      case "invert": return { kind: "invert" };
-      default: return { kind: "threshold", level: this.levelSlider.valueAsNumber, inverted: this.inverted.checked };
-    }
+    const kind = this.filterSelect.value as FilterKind;
+    const value = this.levelSlider.valueAsNumber;
+    if (kind === "threshold") return { kind, level: value, inverted: this.inverted.checked };
+    if (kind === "grayscale" || kind === "invert") return { kind };
+    return { kind, value };
   }
 
   private schedulePreview() {

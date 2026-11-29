@@ -1891,8 +1891,7 @@
   flex-shrink: 0;
 }
 
-.image-import-modal h2,
-.page-filters-modal h2 {
+.image-import-modal h2 {
   font-family: var(--font-heading);
 }
 

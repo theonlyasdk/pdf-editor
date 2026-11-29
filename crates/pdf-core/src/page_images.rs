@@ -1,5 +1,6 @@
 use crate::commands::{CommandRenderEffect, DocumentCommand};
 use crate::document::{CoreError, DocumentState};
+pub use crate::page_filters::PageFilter;
 use crate::types::{AnnotationDto, PageBox, PageInfo};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 use lopdf::content::{Content, Operation};
@@ -178,32 +179,7 @@ fn put_page_image(
     Ok(())
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PageFilter {
-    Threshold { level: u8, inverted: bool },
-    Grayscale,
-    Invert,
-}
-
 impl PageFilter {
-    pub fn pixel(self, pixel: &[u8]) -> [u8; 3] {
-        let [r, g, b] = [pixel[0], pixel[1], pixel[2]];
-        let luminance =
-            || ((299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) + 500) / 1000) as u8;
-        match self {
-            Self::Threshold { level, inverted } => {
-                [if (luminance() > level) ^ inverted {
-                    255
-                } else {
-                    0
-                }; 3]
-            }
-            Self::Grayscale => [luminance(); 3],
-            Self::Invert => [255 - r, 255 - g, 255 - b],
-        }
-    }
-
     pub fn replace_page(
         self,
         doc: &mut DocumentState,
@@ -212,20 +188,16 @@ impl PageFilter {
         height: u32,
         rgba: &[u8],
     ) -> Result<(), CoreError> {
-        let stride = width as usize * 4;
-        if stride == 0 || height == 0 || stride.checked_mul(height as usize) != Some(rgba.len()) {
-            return Err(CoreError::ValidationFailed("Invalid page bitmap.".into()));
-        }
-        let pixels = rgba.chunks_exact(4);
+        let colors = self.colors(width, height, rgba)?;
         let (space, bits, data) = match self {
             Self::Threshold { .. } => {
-                let stride = (width as usize).div_ceil(8);
+                let width = width as usize;
+                let stride = width.div_ceil(8);
                 let mut packed = vec![0; stride * height as usize];
-                for (row, bytes) in rgba.chunks_exact(width as usize * 4).enumerate() {
-                    for (column, pixel) in bytes.chunks_exact(4).enumerate() {
-                        if self.pixel(pixel)[0] == 255 {
-                            packed[row * stride + column / 8] |= 0x80 >> (column % 8);
-                        }
+                for (index, [intensity, _, _]) in colors.enumerate() {
+                    if intensity == 255 {
+                        let (row, column) = (index / width, index % width);
+                        packed[row * stride + column / 8] |= 0x80 >> (column % 8);
                     }
                 }
                 ("DeviceGray", 1, packed)
@@ -233,13 +205,9 @@ impl PageFilter {
             Self::Grayscale => (
                 "DeviceGray",
                 8,
-                pixels.map(|pixel| self.pixel(pixel)[0]).collect(),
+                colors.map(|[intensity, _, _]| intensity).collect(),
             ),
-            Self::Invert => (
-                "DeviceRGB",
-                8,
-                pixels.flat_map(|pixel| self.pixel(pixel)).collect(),
-            ),
+            _ => ("DeviceRGB", 8, colors.flatten().collect()),
         };
         let page_id = doc.get_page_id(page.index)?;
         let image_id = doc

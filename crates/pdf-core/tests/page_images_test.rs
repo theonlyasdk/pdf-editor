@@ -137,3 +137,50 @@ fn threshold_round_trips_rotated_cropped_pages_and_undo() {
     history.redo(&mut doc).unwrap();
     assert_eq!(render(&renderer, &mut doc, 0), threshold);
 }
+
+#[test]
+fn adjustable_color_filters_accept_dialog_values_and_transform_rgb() {
+    use serde_json::json;
+
+    let rgba = [96, 128, 160, 255];
+    for (kind, value, expected) in [
+        ("brightness", json!(20), [147, 179, 211]),
+        ("contrast", json!(50), [80, 128, 176]),
+        ("saturation", json!(-100), [122, 122, 122]),
+        ("gamma", json!(2.0), [156, 181, 202]),
+        ("sepia", json!(100), [166, 148, 115]),
+        ("temperature", json!(50), [126, 128, 130]),
+        ("posterize", json!(4), [85, 170, 170]),
+        ("clean_background", json!(192), [128, 170, 213]),
+    ] {
+        let filter: PageFilter =
+            serde_json::from_value(json!({ "kind": kind, "value": value })).unwrap();
+        assert_eq!(
+            filter.colors(1, 1, &rgba).unwrap().next(),
+            Some(expected),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn detail_filters_treat_isolated_and_connected_pixels_differently() {
+    let mut rgba = [220; 36];
+    rgba[16..19].fill(100);
+
+    let sharpen = PageFilter::Sharpen { value: 50 };
+    let sharpened: Vec<_> = sharpen.colors(3, 3, &rgba).unwrap().collect();
+    assert_eq!(sharpened[4], [40; 3]);
+    assert_eq!(sharpened[0], [220; 3]);
+
+    let despeckle = PageFilter::Despeckle { value: 100 };
+    assert_eq!(
+        despeckle.colors(3, 3, &rgba).unwrap().nth(4),
+        Some([220; 3])
+    );
+    rgba[..3].fill(100);
+    assert_eq!(
+        despeckle.colors(3, 3, &rgba).unwrap().nth(4),
+        Some([100; 3])
+    );
+}

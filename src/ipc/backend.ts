@@ -69,8 +69,12 @@ export type ImagePlacement = "center" | "fit" | "stretch";
 export type ImagePdfSource = { kind: "path"; path: string } | { kind: "data"; name: string; data_url: string };
 export type PageFilter =
   | { kind: "threshold"; level: number; inverted: boolean }
-  | { kind: "grayscale" }
-  | { kind: "invert" };
+  | { kind: "grayscale" | "invert" }
+  | {
+      kind: "brightness" | "contrast" | "saturation" | "gamma" | "sepia" | "temperature"
+        | "posterize" | "clean_background" | "sharpen" | "despeckle";
+      value: number;
+    };
 
 export function isRenderCancelledError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
