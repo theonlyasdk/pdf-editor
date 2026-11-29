@@ -7,6 +7,7 @@ interface PaletteCommand {
   id: string;
   category: string;
   label: string;
+  keywords?: string[];
   shortcut?: string;
   action: () => void | Promise<void>;
 }
@@ -378,6 +379,15 @@ export class CommandPaletteView {
         },
       },
       {
+        id: "page-filters",
+        category: "Page",
+        label: "Page filters…",
+        keywords: ["threshold", "grayscale", "invert", "black and white"],
+        action: () => {
+          if (isDoc) window.dispatchEvent(new CustomEvent("open-page-filters"));
+        },
+      },
+      {
         id: "page-delete",
         category: "Page",
         label: "Delete Selected Page(s)",
@@ -488,6 +498,7 @@ export class CommandPaletteView {
       (cmd) =>
         cmd.label.toLowerCase().includes(query) ||
         cmd.category.toLowerCase().includes(query) ||
+        cmd.keywords?.some((keyword) => keyword.includes(query)) ||
         (cmd.shortcut && cmd.shortcut.toLowerCase().includes(query))
     );
 
@@ -665,7 +676,7 @@ export class CommandPaletteView {
       else if (key === "h") editorState.setTool(e.shiftKey ? "highlight" : "hand");
       else if (key === "t") editorState.setTool("freeText");
       else if (key === "p") editorState.setTool("pen");
-      else if (key === "c") editorState.setTool("crop");
+      else if (key === "c") editorState.toggleCropTool();
     });
   }
 }

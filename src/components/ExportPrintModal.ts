@@ -33,6 +33,7 @@ export class ExportPrintModalView {
   private dirInput: HTMLInputElement;
   private browseBtn: HTMLButtonElement;
   private printDpiSelect: HTMLSelectElement;
+  private printMargins: HTMLInputElement;
   private printProgressEl: HTMLElement;
   private errorEl: HTMLElement;
   private primaryBtn: HTMLButtonElement;
@@ -127,6 +128,10 @@ export class ExportPrintModalView {
               <option value="300">High quality (300 DPI)</option>
             </select>
           </div>
+          <label class="ui-check">
+            <input type="checkbox" id="ep-print-margins" checked />
+            <span>Include print margins</span>
+          </label>
           <p class="doc-hint" id="ep-print-progress">Pages are rasterized with annotations and sent to the system print dialog.</p>
         </section>
 
@@ -157,6 +162,7 @@ export class ExportPrintModalView {
     this.dirInput = this.dialog.querySelector("#ep-dir")!;
     this.browseBtn = this.dialog.querySelector("#ep-browse")!;
     this.printDpiSelect = this.dialog.querySelector("#ep-print-dpi")!;
+    this.printMargins = this.dialog.querySelector("#ep-print-margins")!;
     this.printProgressEl = this.dialog.querySelector("#ep-print-progress")!;
     this.errorEl = this.dialog.querySelector("#ep-error")!;
     this.primaryBtn = this.dialog.querySelector("#ep-primary-btn")!;
@@ -325,6 +331,7 @@ export class ExportPrintModalView {
     this.browseBtn.disabled = busy;
     this.tabExportBtn.disabled = busy;
     this.tabPrintBtn.disabled = busy;
+    this.printMargins.disabled = busy;
     if (busy && label) {
       this.primaryBtn.textContent = label;
     } else {
@@ -408,6 +415,7 @@ export class ExportPrintModalView {
       document.getElementById("doc-print-sheet")?.remove();
       const printSheet = document.createElement("div");
       printSheet.id = "doc-print-sheet";
+      printSheet.toggleAttribute("data-borderless", !this.printMargins.checked);
 
       const images: HTMLImageElement[] = [];
       for (let i = 0; i < pages.length; i++) {

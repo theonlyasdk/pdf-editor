@@ -52,6 +52,9 @@ impl CommandManager {
     ) -> Result<CommandRenderEffect, CoreError> {
         let effect = command.render_effect();
         command.execute(doc)?;
+        if self.saved_index.is_some_and(|saved| saved > self.undo_stack.len()) {
+            self.saved_index = None;
+        }
         self.undo_stack.push(command);
         self.redo_stack.clear();
         self.revision_id += 1;

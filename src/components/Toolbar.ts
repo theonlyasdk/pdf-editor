@@ -36,6 +36,7 @@ import {
   Settings,
   ShieldAlert,
   Signature,
+  SlidersHorizontal,
   Slash,
   Split,
   Square,
@@ -382,6 +383,9 @@ export class ToolbarView {
         <button class="ui-button ui-button--tool" id="btn-watermark" title="${STRINGS.menu.watermark}">
           ${icon(Droplets)}
         </button>
+        <button class="ui-button ui-button--tool" id="btn-page-filters" title="Page filters">
+          ${icon(SlidersHorizontal)}
+        </button>
         <button class="ui-button ui-button--tool text-destructive" id="btn-quick-delete" title="${STRINGS.pageOps.deletePage}">
           ${icon(Trash2)}
         </button>
@@ -680,7 +684,9 @@ export class ToolbarView {
     this.actionToolbarElement.querySelectorAll("button[data-tool]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const tool = btn.getAttribute("data-tool") as ToolType;
-        if (tool) {
+        if (tool === "crop") {
+          editorState.toggleCropTool();
+        } else if (tool) {
           editorState.setTool(tool);
         }
       });
@@ -727,6 +733,9 @@ export class ToolbarView {
     // Watermark / headers / page numbers modal
     this.actionToolbarElement.querySelector("#btn-watermark")?.addEventListener("click", () => {
       window.dispatchEvent(new CustomEvent("open-watermark"));
+    });
+    this.actionToolbarElement.querySelector("#btn-page-filters")?.addEventListener("click", () => {
+      window.dispatchEvent(new CustomEvent("open-page-filters"));
     });
 
     // Quick delete

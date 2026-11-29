@@ -65,6 +65,13 @@ export interface RenderPageOptions {
   queueId?: number;
 }
 
+export type ImagePlacement = "center" | "fit" | "stretch";
+export type ImagePdfSource = { kind: "path"; path: string } | { kind: "data"; name: string; data_url: string };
+export type PageFilter =
+  | { kind: "threshold"; level: number; inverted: boolean }
+  | { kind: "grayscale" }
+  | { kind: "invert" };
+
 export function isRenderCancelledError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return msg === "cancelled" || msg.includes("cancelled");
@@ -77,6 +84,18 @@ export const Backend = {
 
   async newDocument(): Promise<DocumentDto> {
     return callIpc<DocumentDto>("new_document");
+  },
+
+  async createImagePdf(sources: ImagePdfSource[], placement: ImagePlacement): Promise<DocumentDto> {
+    return callIpc<DocumentDto>("create_image_pdf", { sources, placement });
+  },
+
+  async previewPageFilter(pageIndex: number, filter: PageFilter | null): Promise<ArrayBuffer> {
+    return callIpc<ArrayBuffer>("preview_page_filter", { pageIndex, filter });
+  },
+
+  async applyPageFilter(pages: number[], filter: PageFilter): Promise<DocumentDto> {
+    return callIpc<DocumentDto>("apply_page_filter", { pages, filter });
   },
 
   async renderPage(pageIndex: number, targetWidth: number): Promise<string> {

@@ -303,6 +303,7 @@ export class CanvasViewportView {
       const centerPage = this.findCenterViewportPage();
       if (centerPage !== null && centerPage !== editorState.currentPage) {
         editorState.currentPage = centerPage;
+        if (editorState.activeTool === "crop") editorState.initCropBoxForCurrentPage();
       }
     }
     const heroPage = editorState.currentPage;
@@ -547,15 +548,16 @@ export class CanvasViewportView {
     this.prevTool = editorState.activeTool;
     if (enteringCrop) {
       this.cropHudDodged = false;
-      const centerPage = this.findCenterViewportPage();
+      const centerPage = mode === "grid" ? null : this.findCenterViewportPage();
       if (centerPage !== null && centerPage !== editorState.currentPage) {
         editorState.setCurrentPage(centerPage);
         return;
       }
     }
 
-    const cropPage = editorState.activeTool === "crop" ? editorState.currentPage : null;
-    const cropBox = editorState.cropBox;
+    const cropBox = editorState.activeTool === "crop" ? editorState.cropBox : null;
+    const cropPage = cropBox ? editorState.currentPage : null;
+    if (cropPage !== this.cropOverlayPage) this.cropHudDodged = false;
     const ratio = editorState.toolSettings.cropRatioMode;
     const cropRotation = editorState.cropRotation;
     this.applyCropRotationPreview(cropPage, cropBox, cropRotation);
@@ -1315,9 +1317,10 @@ export class CanvasViewportView {
       }
 
       if (editorState.activeTool === "crop" && !editorState.openingFile &&
-          !(e.target instanceof Element && e.target.closest("input, select, textarea, button, [contenteditable]")) &&
+          !(e.target instanceof Element && e.target.closest("input, select, textarea, button, [contenteditable], dialog")) &&
+          !document.querySelector("dialog[open]") &&
           !document.querySelector("#palette-modal")?.getBoundingClientRect().width) {
-        if (e.key === "Enter") {
+        if (e.key === "Enter" && editorState.cropBox) {
           e.preventDefault();
           this.applyActiveCrop();
         } else if (e.key === "Escape") {
@@ -1341,7 +1344,7 @@ export class CanvasViewportView {
 
     this.element.addEventListener("pointermove", (event) => {
       const drag = this.cropDrag;
-      if (!drag || drag.pointer !== event.pointerId || editorState.activeTool !== "crop") return;
+      if (!drag || drag.pointer !== event.pointerId || editorState.cropBox !== drag.box) return;
       const page = editorState.doc?.pages[drag.page];
       const matrix = drag.svg.getScreenCTM();
       const wrapper = drag.svg.parentElement;
@@ -1360,7 +1363,7 @@ export class CanvasViewportView {
       const drag = this.cropDrag;
       if (!drag || drag.pointer !== event.pointerId) return;
       this.cropDrag = null;
-      if (drag.svg.isConnected && editorState.activeTool === "crop" && editorState.currentPage === drag.page) {
+      if (drag.svg.isConnected && editorState.cropBox === drag.box) {
         editorState.setCropBox(event.type === "pointerup" ? drag.preview : { ...drag.box });
       }
     };
@@ -1387,22 +1390,10 @@ export class CanvasViewportView {
   }
 
   async applyActiveCrop() {
-    if (!editorState.cropBox || !editorState.doc) return;
+    const page = editorState.currentPage;
     try {
-      const page = editorState.currentPage;
-      const rot = editorState.cropRotation;
-      const keepSize = editorState.cropKeepPageSize || editorState.toolSettings.cropRatioMode !== "free" || Math.abs(rot) >= 0.05;
-      const updated = await Backend.cropPages([page], editorState.cropBox, keepSize, rot);
-      this.applyCropRotationPreview(null, null, 0);
-      editorState.updateDocument(updated);
-      if (editorState.viewMode === "grid") {
-        editorState.setCurrentPage(page);
-        editorState.initCropBoxForCurrentPage();
-        editorState.notify();
-      } else {
-        editorState.setTool("select");
-        editorState.setCurrentPage(page);
-      }
+      const rot = await editorState.applyCrop([page]);
+      if (rot === null) return;
       toast.show({
         message: `Crop${Math.abs(rot) >= 0.05 ? ` & ${rot.toFixed(1)}° rotation` : ""} applied to page ${page + 1}`,
         type: "success",
@@ -1507,7 +1498,6 @@ export class CanvasViewportView {
   }
 
   cancelActiveCrop() {
-    editorState.setCropBox(null);
     editorState.setTool("select");
   }
 
@@ -2382,6 +2372,14 @@ export class CanvasViewportView {
   }
 
   private bindViewportEvents() {
+    this.pagesContainer.addEventListener("click", (event) => {
+      if (editorState.viewMode !== "grid" || editorState.activeTool !== "crop" || editorState.openingFile) return;
+      const target = event.target as Element;
+      if (target.closest("button, input, select, textarea, a")) return;
+      const page = target.closest<HTMLElement>(".pdf-page-wrapper")?.dataset.pageIndex;
+      if (page !== undefined) editorState.setCurrentPage(Number(page));
+    });
+
     this.element.addEventListener("pointerdown", (event) => {
       if ((event.button !== 0 && event.button !== 1) || (editorState.activeTool !== "hand" && event.button !== 1)) return;
       const target = event.target as Element;

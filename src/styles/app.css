@@ -1891,6 +1891,115 @@
   flex-shrink: 0;
 }
 
+.image-import-modal h2,
+.page-filters-modal h2 {
+  font-family: var(--font-heading);
+}
+
+.image-import-description,
+.page-filter-hint,
+.page-filter-preview-surface p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+
+.image-import-options {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.image-import-options legend {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+
+.image-import-options label {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.image-import-options label:has(input:checked) {
+  border-color: var(--ring);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.image-import-options small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.editor-modal.page-filters-modal {
+  width: min(740px, calc(100vw - 32px));
+}
+
+.page-filters-modal .editor-modal-body {
+  display: grid;
+  grid-template-columns: minmax(0, 232px) minmax(0, 1fr);
+  align-items: start;
+}
+
+.page-filters-controls,
+.page-filter-field,
+.page-filter-preview {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.page-filters-controls { gap: 16px; }
+.page-filter-field[hidden] { display: none; }
+.page-filter-field > label:not(.ui-check) { font-weight: 600; }
+
+.page-filter-level-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 60px;
+  align-items: center;
+  gap: 8px;
+}
+
+.page-filter-preview-controls {
+  display: grid;
+  grid-template-columns: max-content 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.page-filter-preview-controls .ui-check {
+  justify-self: end;
+}
+
+.page-filter-preview-surface {
+  display: grid;
+  place-items: center;
+  height: clamp(192px, 46vh, 440px);
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--workspace);
+}
+
+.page-filter-preview-surface img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.page-filter-preview-surface img[hidden],
+.page-filter-preview-surface p:empty { display: none; }
+.page-filter-error { grid-column: 1 / -1; }
+
+@media (max-width: 600px) {
+  .page-filters-modal .editor-modal-body { grid-template-columns: minmax(0, 1fr); }
+}
+
 .unsaved-footer-right {
   display: flex;
   align-items: center;

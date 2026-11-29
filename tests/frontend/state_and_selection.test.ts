@@ -1,4 +1,5 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Backend } from "../../src/ipc/backend";
 import { editorState } from "../../src/state/editorState";
 import { STRINGS } from "../../src/i18n/strings";
 import { DocumentDto } from "../../src/types/editor";
@@ -27,6 +28,7 @@ describe("Frontend Editor State & Selection Logic", () => {
     editorState.setCropRatioMode("free");
     editorState.setTool("select");
   });
+  afterEach(() => vi.restoreAllMocks());
 
   it("should initialize with correct document metadata and page count", () => {
     expect(editorState.doc).not.toBeNull();
@@ -127,6 +129,51 @@ describe("Frontend Editor State & Selection Logic", () => {
     // Resetting back to free ratio
     editorState.setCropRatioMode("free");
     expect(editorState.toolSettings.cropRatioMode).toBe("free");
+  });
+
+  it("dismisses an applied grid crop and lets the same page reopen while crop mode is active", async () => {
+    editorState.viewMode = "grid";
+    editorState.toggleCropTool();
+    editorState.setCurrentPage(2);
+    editorState.setCropBox({ x: 12, y: 20, width: 300, height: 400 });
+    const cropped = { ...mockDoc, revision_id: 2, is_dirty: true };
+    const crop = vi.spyOn(Backend, "cropPages").mockResolvedValueOnce(cropped);
+
+    await expect(editorState.applyCrop([2])).resolves.toBe(0);
+    expect(crop).toHaveBeenCalledWith([2], { x: 12, y: 20, width: 300, height: 400 }, false, 0);
+    expect(editorState.doc).toBe(cropped);
+    expect(editorState.activeTool).toBe("crop");
+    expect(editorState.cropBox).toBeNull();
+    editorState.updateDocument(cropped);
+    expect(editorState.cropBox).toBeNull();
+
+    editorState.setCurrentPage(2);
+    expect(editorState.cropBox).toEqual({ x: 0, y: 0, width: 612, height: 792 });
+    editorState.setCurrentPage(3);
+    expect(editorState.currentPage).toBe(3);
+    expect(editorState.cropBox).not.toBeNull();
+    editorState.toggleCropTool();
+    expect(editorState.activeTool).toBe("select");
+    expect(editorState.cropBox).toBeNull();
+  });
+
+  it("keeps a new page's crop draft when an earlier apply completes", async () => {
+    editorState.viewMode = "grid";
+    editorState.setTool("crop");
+    let finish!: (document: DocumentDto) => void;
+    const request = new Promise<DocumentDto>((resolve) => { finish = resolve; });
+    vi.spyOn(Backend, "cropPages").mockReturnValueOnce(request);
+    const applying = editorState.applyCrop([0]);
+
+    editorState.setCurrentPage(1);
+    editorState.setCropBox({ x: 10, y: 10, width: 200, height: 200 });
+    const draft = editorState.cropBox;
+    finish({ ...mockDoc, revision_id: 2 });
+    await applying;
+
+    expect(editorState.currentPage).toBe(1);
+    expect(editorState.cropBox).toBe(draft);
+    expect(editorState.activeTool).toBe("crop");
   });
 
   it("should manage recent files list without duplicates", () => {

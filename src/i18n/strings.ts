@@ -112,7 +112,7 @@ export const STRINGS = {
     headline: "Open a PDF",
     browseButton: "Open file",
     newButton: "New blank PDF",
-    dragHint: "Drop a PDF anywhere in this window.",
+    dragHint: "Drop a PDF or images anywhere in this window.",
     recentFiles: "Recent documents",
     noRecent: "No recent documents",
   },

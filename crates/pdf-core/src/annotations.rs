@@ -2,7 +2,6 @@ use crate::document::{CoreError, DocumentState};
 use crate::types::{AnnotationDto, AnnotationType, PageBox};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use image::GenericImageView;
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Object, ObjectId, Stream};
 
@@ -211,52 +210,7 @@ fn create_image_appearance_stream(
     let raw = decode_image_base64(image_b64)?;
     let dyn_img = image::load_from_memory(&raw)
         .map_err(|e| CoreError::ValidationFailed(format!("Failed to decode image: {}", e)))?;
-    let (img_w, img_h) = dyn_img.dimensions();
-    let rgba = dyn_img.to_rgba8();
-
-    let mut rgb_bytes = Vec::with_capacity((img_w * img_h * 3) as usize);
-    let mut alpha_bytes = Vec::with_capacity((img_w * img_h) as usize);
-    let mut has_transparency = false;
-
-    for px in rgba.pixels() {
-        rgb_bytes.push(px[0]);
-        rgb_bytes.push(px[1]);
-        rgb_bytes.push(px[2]);
-        alpha_bytes.push(px[3]);
-        if px[3] < 255 {
-            has_transparency = true;
-        }
-    }
-
-    let mut image_dict = dictionary! {
-        "Type" => "XObject",
-        "Subtype" => "Image",
-        "Width" => img_w as i64,
-        "Height" => img_h as i64,
-        "ColorSpace" => "DeviceRGB",
-        "BitsPerComponent" => 8,
-    };
-
-    if has_transparency {
-        let mut smask_stream = Stream::new(
-            dictionary! {
-                "Type" => "XObject",
-                "Subtype" => "Image",
-                "Width" => img_w as i64,
-                "Height" => img_h as i64,
-                "ColorSpace" => "DeviceGray",
-                "BitsPerComponent" => 8,
-            },
-            alpha_bytes,
-        );
-        let _ = smask_stream.compress();
-        let smask_id = doc.add_object(smask_stream);
-        image_dict.set("SMask", Object::Reference(smask_id));
-    }
-
-    let mut image_stream = Stream::new(image_dict, rgb_bytes);
-    let _ = image_stream.compress();
-    let image_id = doc.add_object(image_stream);
+    let image_id = crate::page_images::embed_rgba(doc, dyn_img.into_rgba8())?;
 
     let w = annot.rect.width.max(1.0);
     let h = annot.rect.height.max(1.0);

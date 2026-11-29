@@ -31,6 +31,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::open_document,
             commands::new_document,
+            commands::create_image_pdf,
+            commands::preview_page_filter,
+            commands::apply_page_filter,
             commands::render_page,
             commands::reorder_pages,
             commands::rotate_pages,

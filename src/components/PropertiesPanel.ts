@@ -168,7 +168,7 @@ export class PropertiesPanelView {
 
   render() {
     if (this.committingCropFields) return;
-    if (editorState.activeTool !== "crop") this.cropScope = "current";
+    if (!editorState.cropBox) this.cropScope = "current";
     if (!editorState.doc) {
       this.element.style.display = "none";
       this.element.classList.remove("collapsed");
@@ -350,14 +350,11 @@ export class PropertiesPanelView {
           <p class="text-xs text-muted-foreground">${STRINGS.redaction.warning}</p>
         </form>
       `;
-    } else if (tool === "crop") {
+    } else if (tool === "crop" && !editorState.cropBox) {
+      bodyHtml = `<p class="property-group text-muted-foreground">Click a page to crop it.</p>`;
+    } else if (tool === "crop" && editorState.cropBox) {
       const page = editorState.doc?.pages[editorState.currentPage] || { width: 612, height: 792, index: 0 };
-      const box = editorState.cropBox || {
-        x: Math.round(page.width * 0.08),
-        y: Math.round(page.height * 0.08),
-        width: Math.round(page.width * 0.84),
-        height: Math.round(page.height * 0.84),
-      };
+      const box = editorState.cropBox;
       const ratioMode = settings.cropRatioMode;
       const step = unitStep(unit);
       const cropRotation = editorState.cropRotation;
@@ -966,13 +963,14 @@ export class PropertiesPanelView {
     // Presets
     const autoTrimBtn = this.element.querySelector<HTMLButtonElement>("#preset-auto-trim-margins");
     autoTrimBtn?.addEventListener("click", async () => {
-      if (!editorState.doc) return;
+      const box = editorState.cropBox;
+      if (!editorState.doc || !box) return;
       autoTrimBtn.disabled = true;
       const pageIndex = editorState.currentPage;
       const version = editorState.documentVersion;
       try {
         const detected = await backend.detectCropMargins(pageIndex);
-        if (editorState.documentVersion !== version || editorState.activeTool !== "crop") return;
+        if (editorState.documentVersion !== version || editorState.cropBox !== box) return;
         if (editorState.toolSettings.cropRatioMode !== "free") {
           editorState.setCropRatioMode("free");
         }
@@ -1057,19 +1055,8 @@ export class PropertiesPanelView {
       }
 
       try {
-        const page = editorState.currentPage;
-        const rot = editorState.cropRotation;
-        const keepSize = editorState.cropKeepPageSize || editorState.toolSettings.cropRatioMode !== "free" || Math.abs(rot) >= 0.05;
-        const updated = await Backend.cropPages(targetPages, editorState.cropBox, keepSize, rot);
-        editorState.updateDocument(updated);
-        if (editorState.viewMode === "grid") {
-          editorState.setCurrentPage(page);
-          editorState.initCropBoxForCurrentPage();
-          editorState.notify();
-        } else {
-          editorState.setTool("select");
-          editorState.setCurrentPage(page);
-        }
+        const rot = await editorState.applyCrop(targetPages);
+        if (rot === null) return;
         toast.show({
           message: `Crop${Math.abs(rot) >= 0.05 ? ` & ${rot.toFixed(1)}° rotation` : ""} applied to ${targetPages.length} page(s).`,
           type: "success",
@@ -1080,7 +1067,6 @@ export class PropertiesPanelView {
     });
 
     this.element.querySelector("#btn-panel-crop-cancel")?.addEventListener("click", () => {
-      editorState.setCropBox(null);
       editorState.setTool("select");
     });
   }

@@ -405,6 +405,15 @@ dialog.doc-modal::backdrop {
 }
 
 @media print {
+  @page borderless {
+    margin: 0;
+  }
+
+  html, body {
+    margin: 0;
+    overflow: visible;
+  }
+
   body > *:not(#doc-print-sheet) {
     display: none !important;
   }
@@ -427,6 +436,10 @@ dialog.doc-modal::backdrop {
   .doc-print-page:last-child {
     break-after: auto;
     page-break-after: auto;
+  }
+
+  #doc-print-sheet[data-borderless] .doc-print-page {
+    page: borderless;
   }
 
   .doc-print-page img {

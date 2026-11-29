@@ -74,6 +74,7 @@ class EditorState {
   cropBox: PageBox | null = null;
   cropRotation: number = 0;
   cropKeepPageSize: boolean = false;
+  private applyingCrop = false;
   sidebarWidth: number = 232;
   propertiesWidth: number = 244;
   openingFile: string | null = null;
@@ -320,6 +321,8 @@ class EditorState {
   }
 
   updateDocument(doc: DocumentDto) {
+    const previousPage = this.doc?.pages[this.currentPage];
+    const previousPageRevision = this.doc?.page_revisions?.[this.currentPage];
     this.rasterVersion++;
     this.doc = doc;
     if (!doc.annotations?.some(({ id }) => id === this.selectedAnnotationId)) this.selectedAnnotationId = null;
@@ -327,7 +330,13 @@ class EditorState {
     for (const page of this.selectedPages) {
       if (page >= doc.page_count) this.selectedPages.delete(page);
     }
-    if (this.activeTool === "crop") this.initCropBoxForCurrentPage();
+    const page = doc.pages[this.currentPage];
+    if (this.activeTool === "crop" && this.cropBox &&
+        (page?.index !== previousPage?.index || page?.width !== previousPage?.width ||
+         page?.height !== previousPage?.height || page?.rotation !== previousPage?.rotation ||
+         doc.page_revisions?.[this.currentPage] !== previousPageRevision)) {
+      this.initCropBoxForCurrentPage();
+    }
     this.notify();
   }
 
@@ -347,11 +356,31 @@ class EditorState {
   }
 
   initCropBoxForCurrentPage() {
-    if (!this.doc) return;
-    const page = this.doc.pages[this.currentPage];
-    if (page) {
-      this.cropBox = { x: 0, y: 0, width: page.width, height: page.height };
-      this.cropRotation = 0;
+    const page = this.doc?.pages[this.currentPage];
+    this.cropBox = page ? { x: 0, y: 0, width: page.width, height: page.height } : null;
+    this.cropRotation = 0;
+  }
+
+  async applyCrop(pages: number[]): Promise<number | null> {
+    const box = this.cropBox;
+    if (!box || !this.doc || this.openingFile || this.activeTool !== "crop" || this.applyingCrop) return null;
+    const page = this.currentPage;
+    const version = this.documentVersion;
+    const rotation = this.cropRotation;
+    const keepSize = this.cropKeepPageSize || this.toolSettings.cropRatioMode !== "free" || Math.abs(rotation) >= 0.05;
+    this.applyingCrop = true;
+    try {
+      const updated = await Backend.cropPages(pages, box, keepSize, rotation);
+      if (version !== this.documentVersion) return null;
+      if (this.activeTool === "crop" && this.currentPage === page && this.cropBox === box) {
+        this.cropBox = null;
+        this.cropRotation = 0;
+        if (this.viewMode !== "grid") this.activeTool = "select";
+      }
+      this.updateDocument(updated);
+      return rotation;
+    } finally {
+      this.applyingCrop = false;
     }
   }
 
@@ -419,6 +448,10 @@ class EditorState {
   }
 
   setTool(tool: ToolType) {
+    if (this.activeTool === "crop" && tool !== "crop") {
+      this.cropBox = null;
+      this.cropRotation = 0;
+    }
     this.activeTool = tool;
     if (tool === "crop" && this.doc) {
       this.initCropBoxForCurrentPage();
@@ -426,8 +459,15 @@ class EditorState {
     this.notify();
   }
 
+  toggleCropTool() {
+    this.setTool(this.activeTool === "crop" ? "select" : "crop");
+  }
+
   setViewMode(mode: ViewMode) {
     this.viewMode = mode;
+    if (mode !== "grid" && this.activeTool === "crop" && !this.cropBox) {
+      this.initCropBoxForCurrentPage();
+    }
     if (this.preferences.defaultViewMode !== mode) {
       this.preferences.defaultViewMode = mode;
       this.persistPreferences();
@@ -541,16 +581,21 @@ class EditorState {
 
   setCurrentPage(page: number) {
     if (this.doc && page >= 0 && page < this.doc.page_count) {
-      if (this.currentPage === page) return;
+      if (this.currentPage === page && (this.activeTool !== "crop" || this.cropBox)) return;
       if (this.selectedPages.size === 1 && !this.selectedPages.has(page)) {
         this.selectedPages.clear();
       }
-      this.currentPage = page;
-      this.selectedAnnotationId = null;
-      if (this.activeTool === "crop") {
-        this.initCropBoxForCurrentPage();
-      }
+      this.focusPage(page);
       this.notify();
+    }
+  }
+
+  private focusPage(page: number) {
+    const changed = this.currentPage !== page;
+    this.currentPage = page;
+    if (changed) this.selectedAnnotationId = null;
+    if (this.activeTool === "crop" && (changed || !this.cropBox)) {
+      this.initCropBoxForCurrentPage();
     }
   }
 
@@ -569,7 +614,7 @@ class EditorState {
         this.selectedPages.add(pageIndex);
       }
     }
-    this.currentPage = pageIndex;
+    this.focusPage(pageIndex);
     this.notify();
   }
 
@@ -579,7 +624,7 @@ class EditorState {
       this.selectedPages.add(idx);
     }
     if (indices.length > 0) {
-      this.currentPage = indices[0];
+      this.focusPage(indices[0]);
     }
     this.notify();
   }

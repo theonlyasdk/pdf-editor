@@ -11,7 +11,7 @@ export default defineConfig({
   base: "./",
   clearScreen: false,
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version ?? "0.4.0"),
+    __APP_VERSION__: JSON.stringify(pkg.version ?? "0.6.0"),
   },
   server: {
     port: 1420,

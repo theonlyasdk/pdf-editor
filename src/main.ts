@@ -8,6 +8,8 @@ import { CommandPaletteView } from "./components/CommandPalette";
 import { DocumentSearchView } from "./components/DocumentSearch";
 import { jumpToPage } from "./components/EditorContextMenu";
 import { EmptyStateView } from "./components/EmptyState";
+import { importDroppedImages } from "./components/ImageImportModal";
+import { PageFiltersModalView } from "./components/PageFiltersModal";
 import { PreferencesModalView } from "./components/PreferencesModal";
 import { PropertiesPanelView } from "./components/PropertiesPanel";
 import { ShortcutsModalView } from "./components/ShortcutsModal";
@@ -27,7 +29,7 @@ import {
 } from "./components/imageDropPaste";
 import { rasterizeImageBlob } from "./components/SignatureModal";
 import { STRINGS } from "./i18n/strings";
-import { Backend } from "./ipc/backend";
+import { Backend, type ImagePdfSource } from "./ipc/backend";
 import { checkForUpdates, shouldAutoCheckForUpdates } from "./services/updateChecker";
 import { editorState } from "./state/editorState";
 
@@ -57,6 +59,17 @@ function initExternalModals() {
 }
 
 async function setupWindowDragDrop() {
+  let handlingDrop = false;
+  const runDrop = async (action: () => Promise<void>) => {
+    document.body.classList.remove("window-drag-over");
+    if (handlingDrop || editorState.openingFile || document.querySelector("dialog[open]")) return;
+    handlingDrop = true;
+    try {
+      await action();
+    } finally {
+      handlingDrop = false;
+    }
+  };
   try {
     const { getCurrentWebview } = await import("@tauri-apps/api/webview");
     const webview = getCurrentWebview();
@@ -68,25 +81,40 @@ async function setupWindowDragDrop() {
       } else if (payload.type === "leave") {
         document.body.classList.remove("window-drag-over");
       } else if (payload.type === "drop") {
-        document.body.classList.remove("window-drag-over");
         const paths = payload.paths;
-        if (paths && paths.length > 0) {
-          if (editorState.doc && isSupportedImagePath(paths[0])) {
-            await handleDroppedImagePath(paths[0], payload.position?.x, payload.position?.y);
-          } else {
-            await guardedOpenPdf(paths[0]);
+        await runDrop(async () => {
+          if (!paths?.length) return;
+          const images = paths.filter(isSupportedImagePath);
+          if (images.length === 0) {
+            return guardedOpenPdf(paths[0]);
           }
-        }
+          if (images.length !== paths.length) {
+            toast.show({ message: "Drop only PNG, JPEG or WebP images to create a PDF.", type: "warning" });
+            return;
+          }
+          if (editorState.doc && images.length === 1) {
+            return handleDroppedImagePath(images[0], payload.position?.x, payload.position?.y);
+          }
+          await importDroppedImages(images.length, async () => images.map((path) => ({ kind: "path", path })));
+        });
       }
     });
   } catch {
     // DOM Drag and drop fallback
     window.addEventListener("dragover", (e) => e.preventDefault());
-    window.addEventListener("drop", async (e: any) => {
+    window.addEventListener("drop", async (e: DragEvent) => {
       e.preventDefault();
-      if (e.dataTransfer?.files?.length) {
-        const file: File = e.dataTransfer.files[0];
-        if (editorState.doc && isSupportedImageFile(file)) {
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      await runDrop(async () => {
+        if (files.length === 0) return;
+        const file = files[0] as File & { path?: string };
+        const images = files.filter(isSupportedImageFile);
+        if (images.length === 0) return guardedOpenPdf(file.path || file.name);
+        if (images.length !== files.length) {
+          toast.show({ message: "Drop only PNG, JPEG or WebP images to create a PDF.", type: "warning" });
+          return;
+        }
+        if (editorState.doc && images.length === 1) {
           try {
             const { dataUrl, width, height } = await rasterizeImageBlob(file, 1200);
             await placeImageOnPageAtClientPoint(dataUrl, width, height, e.clientX, e.clientY, file.name);
@@ -95,8 +123,13 @@ async function setupWindowDragDrop() {
           }
           return;
         }
-        await guardedOpenPdf((file as any).path || file.name);
-      }
+        await importDroppedImages(images.length, () => Promise.all(images.map((image) => new Promise<ImagePdfSource>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.addEventListener("load", () => resolve({ kind: "data", name: image.name, data_url: String(reader.result) }));
+          reader.addEventListener("error", () => reject(reader.error));
+          reader.readAsDataURL(image);
+        }))));
+      });
     });
   }
 }
@@ -501,6 +534,7 @@ document.addEventListener("DOMContentLoaded", () => {
   new PreferencesModalView();
   new ShortcutsModalView();
   new AboutModalView();
+  new PageFiltersModalView();
   initExternalModals();
 
   (window as any).__EDITOR_STATE__ = editorState;

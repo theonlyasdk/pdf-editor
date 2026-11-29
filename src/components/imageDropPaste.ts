@@ -4,14 +4,14 @@ import type { PageBox } from "../types/editor";
 import { rasterizeImageBlob, rasterizeImageDataUrl } from "./SignatureModal";
 import { toast } from "./Toast";
 
-const IMAGE_EXT_RE = /\.(png|jpe?g)$/i;
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
 
 export function isSupportedImagePath(path: string): boolean {
   return IMAGE_EXT_RE.test(path.trim());
 }
 
 export function isSupportedImageFile(file: File): boolean {
-  if (file.type === "image/png" || file.type === "image/jpeg") return true;
+  if (["image/png", "image/jpeg", "image/webp"].includes(file.type)) return true;
   return IMAGE_EXT_RE.test(file.name);
 }
 
