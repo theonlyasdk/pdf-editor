@@ -1,6 +1,6 @@
 ﻿# Repository guidance
 
-Read [the design system](docs/DESIGN_SYSTEM.md) before changing the editor UI.
+Read [the design system](docs/DESIGN_SYSTEM.md) before changing the editor UI. See [the Windows usability audit](docs/usability-audit.md) for the v0.6.1 changes, verification and known limits.
 
 - Use the local shadcn/ui primitives and semantic theme tokens. Add shared variants in `src/styles/ui.css` and keep editor layout in `src/styles/app.css`.
 - Use Lucide for interface icons, Manrope for controls and body text, and Lora for headings. Paths, shortcuts, and numeric measurements use Manrope.
