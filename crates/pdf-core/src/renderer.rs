@@ -936,51 +936,82 @@ impl PdfRenderer {
             safe_stem.as_str()
         };
 
-        // Rasterize pages in a single open-document pass, then encode & write in parallel.
-        let pw = password.map(str::to_owned);
-        let bitmaps = self.send_request(|reply| ActorRequest::RenderBatchDpi {
-            source_id,
-            bytes: pdf_bytes,
-            pages: pages.to_vec(),
-            dpi: clamped_dpi,
-            password: pw,
-            reply,
-        })?;
+        let output_path = |page_index: usize| {
+            output_dir.join(format!("{}_page_{}.{}", safe_stem, page_index + 1, ext))
+        };
+        let mut seen = std::collections::HashSet::new();
+        let pages: Vec<usize> = pages.iter().copied().filter(|page| seen.insert(*page)).collect();
+        for &page in &pages {
+            let path = output_path(page);
+            if path.try_exists()? {
+                return Err(CoreError::ValidationFailed(format!(
+                    "An export file already exists at {}. Choose a different folder.",
+                    path.display()
+                )));
+            }
+        }
 
-        bitmaps
-            .into_par_iter()
-            .map(|(page_index, bmp)| {
-                let out_path =
-                    output_dir.join(format!("{}_page_{}.{}", safe_stem, page_index + 1, ext));
-                let mut file = std::io::BufWriter::new(std::fs::File::create(&out_path)?);
-                if is_jpeg {
-                    let mut rgb = Vec::with_capacity((bmp.width * bmp.height * 3) as usize);
-                    for px in bmp.rgba().chunks_exact(4) {
-                        rgb.extend_from_slice(&px[..3]);
+        // Bound the number of uncompressed page bitmaps held at once. The actor
+        // reuses the opened PDF when the source and password are unchanged.
+        let mut written = Vec::with_capacity(pages.len());
+        for batch in pages.chunks(4) {
+            let bitmaps = self.send_request(|reply| ActorRequest::RenderBatchDpi {
+                source_id,
+                bytes: Arc::clone(&pdf_bytes),
+                pages: batch.to_vec(),
+                dpi: clamped_dpi,
+                password: password.map(str::to_owned),
+                reply,
+            })?;
+            let paths: Result<Vec<_>, CoreError> = bitmaps
+                .into_par_iter()
+                .map(|(page_index, bmp)| {
+                    let out_path = output_path(page_index);
+                    let mut temp = tempfile::NamedTempFile::new_in(output_dir)?;
+                    let mut file = std::io::BufWriter::new(temp.as_file_mut());
+                    if is_jpeg {
+                        let mut rgb = Vec::with_capacity((bmp.width * bmp.height * 3) as usize);
+                        for px in bmp.rgba().chunks_exact(4) {
+                            rgb.extend_from_slice(&px[..3]);
+                        }
+                        let img = image::RgbImage::from_raw(bmp.width, bmp.height, rgb)
+                            .ok_or_else(|| CoreError::Pdfium("Invalid RGB buffer dimensions".into()))?;
+                        image::DynamicImage::ImageRgb8(img)
+                            .write_to(&mut file, image::ImageFormat::Jpeg)
+                            .map_err(|e| CoreError::Pdfium(e.to_string()))?;
+                    } else {
+                        let encoder = PngEncoder::new_with_quality(
+                            &mut file,
+                            CompressionType::Fast,
+                            FilterType::Sub,
+                        );
+                        encoder
+                            .write_image(
+                                bmp.rgba(),
+                                bmp.width,
+                                bmp.height,
+                                image::ExtendedColorType::Rgba8,
+                            )
+                            .map_err(|e| CoreError::Pdfium(e.to_string()))?;
                     }
-                    let img = image::RgbImage::from_raw(bmp.width, bmp.height, rgb)
-                        .ok_or_else(|| CoreError::Pdfium("Invalid RGB buffer dimensions".into()))?;
-                    image::DynamicImage::ImageRgb8(img)
-                        .write_to(&mut file, image::ImageFormat::Jpeg)
-                        .map_err(|e| CoreError::Pdfium(e.to_string()))?;
-                } else {
-                    let encoder = PngEncoder::new_with_quality(
-                        &mut file,
-                        CompressionType::Fast,
-                        FilterType::Sub,
-                    );
-                    encoder
-                        .write_image(
-                            bmp.rgba(),
-                            bmp.width,
-                            bmp.height,
-                            image::ExtendedColorType::Rgba8,
-                        )
-                        .map_err(|e| CoreError::Pdfium(e.to_string()))?;
-                }
-                Ok(out_path.to_string_lossy().into_owned())
-            })
-            .collect()
+                    std::io::Write::flush(&mut file)?;
+                    drop(file);
+                    temp.persist_noclobber(&out_path).map_err(|error| {
+                        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+                            CoreError::ValidationFailed(format!(
+                                "An export file already exists at {}. Choose a different folder.",
+                                out_path.display()
+                            ))
+                        } else {
+                            error.error.into()
+                        }
+                    })?;
+                    Ok(out_path.to_string_lossy().into_owned())
+                })
+                .collect();
+            written.extend(paths?);
+        }
+        Ok(written)
     }
 
     /// Auto-detects the non-whitespace content bounding box in viewport coordinates.

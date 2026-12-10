@@ -1,7 +1,7 @@
 import { STRINGS } from "../i18n/strings";
 import { Backend } from "../ipc/backend";
 import { editorState } from "../state/editorState";
-import { guardedCloseDocument, guardedNewDocument, guardedPickPdf } from "./UnsavedGuard";
+import { guardedCloseDocument, guardedNewDocument, guardedPickPdf, saveCurrentOrSaveAs } from "./UnsavedGuard";
 
 interface PaletteCommand {
   id: string;
@@ -44,7 +44,7 @@ export class CommandPaletteView {
         label: "Save Document",
         shortcut: "Ctrl+S",
         action: () => {
-          document.getElementById("btn-save")?.click();
+          void saveCurrentOrSaveAs();
         },
       },
       {
@@ -53,7 +53,7 @@ export class CommandPaletteView {
         label: "Save Document As...",
         shortcut: "Ctrl+Shift+S",
         action: () => {
-          document.getElementById("btn-save-as")?.click();
+          void saveCurrentOrSaveAs("save-as");
         },
       },
       {
@@ -564,7 +564,7 @@ export class CommandPaletteView {
 
   private bindGlobalKeyboard() {
     window.addEventListener("keydown", (e) => {
-      if (editorState.openingFile) return;
+      if (e.defaultPrevented || editorState.openingFile || document.querySelector("dialog[open]")) return;
 
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
@@ -574,6 +574,10 @@ export class CommandPaletteView {
         this.close();
         return;
       }
+
+      if (this.isPaletteOpen()) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      const editing = target?.matches("input, textarea, select") || target?.isContentEditable;
 
       // Ctrl+, / Cmd+, -> Preferences
       if (mod && e.key === ",") {
@@ -603,9 +607,9 @@ export class CommandPaletteView {
       if (mod && key === "s") {
         e.preventDefault();
         if (e.shiftKey) {
-          document.getElementById("btn-save-as")?.click();
+          void saveCurrentOrSaveAs("save-as");
         } else {
-          document.getElementById("btn-save")?.click();
+          void saveCurrentOrSaveAs();
         }
         return;
       }
@@ -622,14 +626,14 @@ export class CommandPaletteView {
         return;
       }
       // Ctrl+Z / Ctrl+Shift+Z
-      if (mod && key === "z") {
+      if (!editing && mod && key === "z") {
         e.preventDefault();
         if (e.shiftKey) void editorState.redo();
         else void editorState.undo();
         return;
       }
       // Ctrl+Y
-      if (mod && key === "y") {
+      if (!editing && mod && key === "y") {
         e.preventDefault();
         void editorState.redo();
         return;
@@ -651,21 +655,7 @@ export class CommandPaletteView {
         return;
       }
 
-      // Single-key shortcuts when not typing in an input or inside an open dialog/palette
-      const target = e.target as HTMLElement | null;
-      const targetTag = target?.tagName?.toLowerCase() ?? "";
-      if (
-        mod ||
-        e.altKey ||
-        this.isPaletteOpen() ||
-        document.querySelector("dialog[open]") ||
-        targetTag === "input" ||
-        targetTag === "textarea" ||
-        targetTag === "select" ||
-        target?.isContentEditable
-      ) {
-        return;
-      }
+      if (mod || e.altKey || editing) return;
 
       if (e.key === "?") {
         e.preventDefault();

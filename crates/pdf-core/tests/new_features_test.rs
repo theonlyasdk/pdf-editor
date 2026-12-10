@@ -367,15 +367,25 @@ fn test_export_pages_as_images_png_and_jpeg() {
     let mut doc = make_text_pdf_doc(&[
         vec![(72.0, 700.0, "EXPORT PAGE 1")],
         vec![(72.0, 700.0, "EXPORT PAGE 2")],
+        vec![(72.0, 700.0, "EXPORT PAGE 3")],
+        vec![(72.0, 700.0, "EXPORT PAGE 4")],
+        vec![(72.0, 700.0, "EXPORT PAGE 5")],
     ]);
     let bytes = doc.to_bytes().unwrap();
     let renderer = PdfRenderer::new().unwrap();
 
     let png_dir = dir.path().join("png");
     let png_paths = renderer
-        .export_pages_as_images(&bytes, &[0, 1], &png_dir, "sample", "png", 144, None)
+        .export_pages_as_images(&bytes, &[0, 1, 2, 3, 4], &png_dir, "sample", "png", 144, None)
         .unwrap();
-    assert_eq!(png_paths.len(), 2);
+    assert_eq!(png_paths.len(), 5);
+    assert!(png_paths[4].ends_with("sample_page_5.png"));
+    let existing = std::fs::read(&png_paths[4]).unwrap();
+    let collision = renderer
+        .export_pages_as_images(&bytes, &[4], &png_dir, "sample", "png", 72, None)
+        .unwrap_err();
+    assert!(collision.to_string().contains("already exists"));
+    assert_eq!(std::fs::read(&png_paths[4]).unwrap(), existing);
     let png0 = std::fs::read(&png_paths[0]).unwrap();
     assert_eq!(&png0[0..4], &[0x89, b'P', b'N', b'G']);
     let decoded_png = image::load_from_memory(&png0).unwrap();

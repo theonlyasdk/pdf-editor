@@ -2,7 +2,7 @@ import { Images, X } from "lucide";
 import { Backend, type ImagePdfSource, type ImagePlacement } from "../ipc/backend";
 import { editorState } from "../state/editorState";
 import { toast } from "./Toast";
-import { confirmUnsavedChanges } from "./UnsavedGuard";
+import { confirmUnsavedChanges, runDocumentAction } from "./UnsavedGuard";
 import { icon } from "./ui/icon";
 
 function chooseImagePlacement(count: number): Promise<ImagePlacement | null> {
@@ -60,19 +60,21 @@ export async function importDroppedImages(count: number, getSources: () => Promi
   const version = editorState.documentVersion;
   const placement = await chooseImagePlacement(count);
   if (!placement || version !== editorState.documentVersion || editorState.openingFile) return;
-  if (!(await confirmUnsavedChanges()) || version !== editorState.documentVersion || editorState.openingFile) return;
+  await runDocumentAction(async () => {
+    if (!(await confirmUnsavedChanges()) || version !== editorState.documentVersion || editorState.openingFile) return;
 
-  editorState.setOpeningFile(count === 1 ? "1 image" : `${count} images`);
-  try {
-    const sources = await getSources();
-    const doc = await Backend.createImagePdf(sources, placement);
-    if (version === editorState.documentVersion) {
-      editorState.setDocument(doc);
-      toast.show({ message: `Created a PDF with ${count} ${count === 1 ? "page" : "pages"}.`, type: "success" });
+    editorState.setOpeningFile(count === 1 ? "1 image" : `${count} images`);
+    try {
+      const sources = await getSources();
+      const doc = await Backend.createImagePdf(sources, placement);
+      if (version === editorState.documentVersion) {
+        editorState.setDocument(doc);
+        toast.show({ message: `Created a PDF with ${count} ${count === 1 ? "page" : "pages"}.`, type: "success" });
+      }
+    } catch (error) {
+      toast.show({ message: `Could not create PDF. ${String(error)}`, type: "error" });
+    } finally {
+      editorState.setOpeningFile(null);
     }
-  } catch (error) {
-    toast.show({ message: `Could not create PDF. ${String(error)}`, type: "error" });
-  } finally {
-    editorState.setOpeningFile(null);
-  }
+  });
 }

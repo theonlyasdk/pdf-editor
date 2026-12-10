@@ -55,7 +55,7 @@ import { editorState } from "../state/editorState";
 import { ToolType, ViewMode } from "../types/editor";
 import { showContextMenu, showToolMenu } from "./EditorContextMenu";
 import { toast } from "./Toast";
-import { guardedPickPdf } from "./UnsavedGuard";
+import { guardedPickPdf, saveCurrentOrSaveAs } from "./UnsavedGuard";
 import { icon } from "./ui/icon";
 
 export class ToolbarView {
@@ -463,29 +463,13 @@ export class ToolbarView {
       window.dispatchEvent(new CustomEvent("open-about"));
     });
 
-    const saveCurrent = async () => {
-      if (!editorState.doc) return;
-      try {
-        if (!editorState.doc.file_path) {
-          void this.handleSaveAs();
-          return;
-        }
-        await Backend.saveDocument(editorState.preferences.makeBackup);
-        editorState.doc.is_dirty = false;
-        editorState.notify();
-        toast.show({ message: STRINGS.toasts.saved, type: "success" });
-      } catch (err: any) {
-        toast.show({ message: `Save failed: ${err}`, type: "error" });
-      }
-    };
-
     const fileMenuBtn = this.headerElement.querySelector<HTMLButtonElement>("#btn-file-menu");
     const openFileMenu = (event: MouseEvent) => {
       const hasDoc = editorState.doc !== null;
       showContextMenu(event, "File", [
         { label: `${STRINGS.menu.open} (${STRINGS.menu.openShortcut})`, icon: FolderOpen, run: () => guardedPickPdf() },
-        { label: `${STRINGS.menu.save} (${STRINGS.menu.saveShortcut})`, icon: Save, disabled: !hasDoc, run: saveCurrent },
-        { label: `${STRINGS.menu.saveAs} (${STRINGS.menu.saveAsShortcut})`, icon: Download, disabled: !hasDoc, run: () => this.handleSaveAs() },
+        { label: `${STRINGS.menu.save} (${STRINGS.menu.saveShortcut})`, icon: Save, disabled: !hasDoc, run: () => { void saveCurrentOrSaveAs(); } },
+        { label: `${STRINGS.menu.saveAs} (${STRINGS.menu.saveAsShortcut})`, icon: Download, disabled: !hasDoc, run: () => { void saveCurrentOrSaveAs("save-as"); } },
         { label: STRINGS.menu.exportPrint, icon: Printer, disabled: !hasDoc, run: () => { window.dispatchEvent(new CustomEvent("open-export-print")); } },
         { label: STRINGS.menu.metadata, icon: Info, disabled: !hasDoc, run: () => { window.dispatchEvent(new CustomEvent("open-metadata")); } },
       ]);
@@ -504,11 +488,11 @@ export class ToolbarView {
     });
 
     this.headerElement.querySelector("#btn-save")?.addEventListener("click", () => {
-      void saveCurrent();
+      void saveCurrentOrSaveAs();
     });
 
     this.headerElement.querySelector("#btn-save-as")?.addEventListener("click", () => {
-      void this.handleSaveAs();
+      void saveCurrentOrSaveAs("save-as");
     });
 
     this.headerElement.querySelector("#btn-rename-doc")?.addEventListener("click", () => {
@@ -589,24 +573,6 @@ export class ToolbarView {
       this.headerElement.querySelector(`#view-mode-${m}`)?.addEventListener("click", () => {
         editorState.setViewMode(m);
       });
-    }
-  }
-
-  private async handleSaveAs() {
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const target = await save({
-        defaultPath: editorState.doc?.file_path ?? editorState.doc?.file_name,
-        filters: [{ name: "PDF Document", extensions: ["pdf"] }],
-      });
-      if (target && typeof target === "string") {
-        await Backend.saveDocumentAs(target, editorState.preferences.makeBackup);
-        toast.show({ message: `Saved to ${target}`, type: "success" });
-        const updated = await Backend.getDocumentState();
-        editorState.updateDocument(updated);
-      }
-    } catch (err: any) {
-      toast.show({ message: `Save As failed: ${err}`, type: "error" });
     }
   }
 

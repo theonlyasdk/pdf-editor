@@ -3,6 +3,7 @@ import { icon } from "./ui/icon";
 import { showContextMenu, showPageMenu } from "./EditorContextMenu";
 import { DocumentDto } from "../types/editor";
 import { PageRasterQueue } from "./ui/PageRasterQueue";
+import { watchDevicePixelRatio } from "./ui/devicePixelRatio";
 import { STRINGS } from "../i18n/strings";
 import { Backend } from "../ipc/backend";
 import { editorState } from "../state/editorState";
@@ -12,7 +13,8 @@ export class ThumbnailRailView {
   private element: HTMLElement;
   private raster: PageRasterQueue | null = null;
   private renderedDocument: DocumentDto | null = null;
-  private selection = "";
+  private selectedPages = new Set<number>();
+  private currentCard = -1;
   private documentVersion = -1;
   private rasterVersion = -1;
   private activePage = -1;
@@ -55,6 +57,7 @@ export class ThumbnailRailView {
       this.resizeObserver = new ResizeObserver(() => this.handleResize());
       this.resizeObserver.observe(this.element);
     }
+    watchDevicePixelRatio(() => this.handleResize());
     this.render();
     editorState.subscribe(() => this.render());
   }
@@ -70,19 +73,20 @@ export class ThumbnailRailView {
     if (!editorState.doc || !this.raster) return;
     this.syncThumbnailWindow();
     const nextWidth = this.computeTargetRasterWidth();
-    if (nextWidth <= this.lastRasterWidth + 40) return;
     if (this.resizeTimer) window.clearTimeout(this.resizeTimer);
+    this.resizeTimer = 0;
+    if (nextWidth === this.lastRasterWidth) return;
     this.resizeTimer = window.setTimeout(() => {
       this.resizeTimer = 0;
-      if (!editorState.doc || !this.raster) return;
+      const cards = this.element.querySelector("#thumbnail-cards-list")?.children;
+      if (!cards || !editorState.doc || !this.raster) return;
       const targetWidth = this.computeTargetRasterWidth();
+      if (targetWidth === this.lastRasterWidth) return;
       this.lastRasterWidth = targetWidth;
-      for (const card of this.element.querySelectorAll<HTMLElement>(".thumbnail-card")) {
-        const preview = card.querySelector<HTMLElement>(".thumbnail-preview");
-        if (!preview || preview.dataset.hydrated !== "1") continue;
-        const index = Number(card.dataset.pageIndex);
-        const canvas = preview.querySelector<HTMLCanvasElement>(".thumbnail-img");
-        if (canvas) this.raster.add(preview, canvas, index, targetWidth);
+      for (const index of this.hydratedPages) {
+        const preview = cards[index]?.querySelector<HTMLElement>(".thumbnail-preview");
+        const canvas = preview?.querySelector<HTMLCanvasElement>(".thumbnail-img");
+        if (preview && canvas) this.raster.add(preview, canvas, index, targetWidth);
       }
     }, 120);
   }
@@ -107,11 +111,9 @@ export class ThumbnailRailView {
 
     const doc = editorState.doc;
     const selectedCount = editorState.selectedPages.size;
-    const selection = `${editorState.currentPage}:${[...editorState.selectedPages].join(",")}`;
     const rebuilt = this.documentVersion !== editorState.documentVersion || this.renderedDocument?.page_count !== doc.page_count;
     if (!rebuilt && this.rasterVersion !== editorState.rasterVersion) {
       this.rasterVersion = editorState.rasterVersion;
-      this.lastRasterWidth = this.computeTargetRasterWidth();
       const cards = Array.from(this.element.querySelectorAll<HTMLElement>(".thumbnail-card"));
       const nextTokens = doc.page_revisions ?? [];
       const oldSnapshots = new Map<number, HTMLCanvasElement>();
@@ -120,8 +122,10 @@ export class ThumbnailRailView {
         nextTokens.length === doc.page_count &&
         this.appliedPageTokens.length === nextTokens.length
       ) {
-        for (let idx = 0; idx < cards.length; idx++) {
+        const movedTokens = new Set(nextTokens.filter((token, index) => token !== this.appliedPageTokens[index]));
+        for (const idx of this.hydratedPages) {
           const prevToken = this.appliedPageTokens[idx];
+          if (prevToken === nextTokens[idx] || !movedTokens.has(prevToken)) continue;
           const card = cards[idx];
           const preview = card.querySelector<HTMLElement>(".thumbnail-preview");
           const canvas = preview?.querySelector<HTMLCanvasElement>(".thumbnail-img");
@@ -172,30 +176,37 @@ export class ThumbnailRailView {
     }
     if (!rebuilt) {
       this.renderedDocument = doc;
-      if (selection === this.selection) return;
-      this.selection = selection;
-      const cards = this.element.querySelectorAll<HTMLElement>(".thumbnail-card");
-      // Un-highlight any previously active/selected cards before highlighting the next one(s)
-      for (const card of cards) {
-        if (card.classList.contains("selected") || card.classList.contains("current") || card.hasAttribute("aria-current")) {
-          card.classList.remove("selected", "current");
-          card.removeAttribute("aria-current");
+      const cards = this.element.querySelector("#thumbnail-cards-list")?.children;
+      if (!cards) return;
+      const page = editorState.currentPage;
+      if (this.currentCard !== page) {
+        cards[this.currentCard]?.classList.remove("current");
+        cards[this.currentCard]?.removeAttribute("aria-current");
+        cards[page]?.classList.add("current");
+        cards[page]?.setAttribute("aria-current", "page");
+        this.currentCard = page;
+      }
+      const selectedPages = editorState.selectedPages;
+      let selectionChanged = this.selectedPages.size !== selectedPages.size;
+      for (const previous of this.selectedPages) {
+        if (!selectedPages.has(previous)) {
+          cards[previous]?.classList.remove("selected");
+          selectionChanged = true;
         }
       }
-      for (const card of cards) {
-        const index = Number(card.dataset.pageIndex);
-        if (editorState.selectedPages.has(index)) {
-          card.classList.add("selected");
-        }
-        if (index === editorState.currentPage) {
-          card.classList.add("current");
-          card.setAttribute("aria-current", "page");
+      for (const selected of selectedPages) {
+        if (!this.selectedPages.has(selected)) {
+          cards[selected]?.classList.add("selected");
+          selectionChanged = true;
         }
       }
-      const feedback = this.element.querySelector<HTMLElement>("#rail-range-feedback");
-      if (feedback) {
-        feedback.textContent = selectedCount ? `${selectedCount} selected` : "";
-        feedback.hidden = selectedCount === 0;
+      if (selectionChanged) {
+        this.selectedPages = new Set(selectedPages);
+        const feedback = this.element.querySelector<HTMLElement>("#rail-range-feedback");
+        if (feedback) {
+          feedback.textContent = selectedCount ? selectedCount + " selected" : "";
+          feedback.hidden = selectedCount === 0;
+        }
       }
       this.followCurrentPage();
       return;
@@ -205,7 +216,8 @@ export class ThumbnailRailView {
     this.rasterVersion = editorState.rasterVersion;
     this.raster?.reset();
     this.renderedDocument = doc;
-    this.selection = selection;
+    this.currentCard = editorState.currentPage;
+    this.selectedPages = new Set(editorState.selectedPages);
 
     this.element.innerHTML = `
       <div class="rail-header">
@@ -243,7 +255,7 @@ export class ThumbnailRailView {
     const isInitial = this.activePage === -1;
     this.activePage = editorState.currentPage;
     const list = this.element.querySelector<HTMLElement>("#thumbnail-cards-list");
-    const card = list?.querySelector<HTMLElement>(`[data-page-index="${this.activePage}"]`);
+    const card = list?.children[this.activePage] as HTMLElement | undefined;
     if (!list || !card) return;
     const viewHeight = list.clientHeight;
     const itemHeight = card.offsetHeight;
@@ -355,8 +367,6 @@ export class ThumbnailRailView {
     const hydrateEnd = cacheAll ? cards.length - 1 : Math.min(cards.length - 1, lastVis + 12);
     const evictStart = Math.max(0, firstVis - 28);
     const evictEnd = Math.min(cards.length - 1, lastVis + 28);
-    this.lastRasterWidth = this.computeTargetRasterWidth();
-
     for (let i = hydrateStart; i <= hydrateEnd; i++) {
       this.hydrateCard(cards, i);
     }
@@ -414,21 +424,16 @@ export class ThumbnailRailView {
       card.dataset.rasterKey = editorState.getPageRasterKey(i);
       if (isCurrent) card.setAttribute("aria-current", "page");
       card.addEventListener("contextmenu", (event) => showPageMenu(event, i));
-      card.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          card.click();
-        }
-      });
       card.setAttribute("data-page-index", i.toString());
 
       // Header row with page number and rotation indicator
       const metaRow = document.createElement("div");
       metaRow.className = "flex justify-between w-full px-1";
       metaRow.innerHTML = `
-        <span class="thumbnail-label">${pageLabel}</span>
+        <span class="thumbnail-label"></span>
         <span class="thumbnail-detail">${[pageInfo.rotation ? `${pageInfo.rotation}°` : "", pageInfo.crop_box ? "Cropped" : ""].filter(Boolean).join(" · ")}</span>
       `;
+      metaRow.querySelector(".thumbnail-label")!.textContent = pageLabel;
       card.appendChild(metaRow);
 
       // Thumbnail Preview Shell (canvas hydrated lazily in syncThumbnailWindow)
@@ -446,7 +451,7 @@ export class ThumbnailRailView {
       });
 
       // Click selection
-      card.addEventListener("click", (e) => {
+      const selectCard = (e: MouseEvent | KeyboardEvent) => {
         if (this.suppressClickIndex === i) {
           this.suppressClickIndex = null;
           return;
@@ -469,11 +474,18 @@ export class ThumbnailRailView {
 
         // Jump main view to this page
         window.dispatchEvent(new CustomEvent("jump-to-page", { detail: { pageIndex: i } }));
+      };
+      card.addEventListener("click", selectCard);
+      card.addEventListener("keydown", (event) => {
+        if (event.target !== card || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        selectCard(event);
       });
 
       frag.appendChild(card);
     }
     container.appendChild(frag);
+    this.lastRasterWidth = this.computeTargetRasterWidth();
     this.syncThumbnailWindow();
   }
 

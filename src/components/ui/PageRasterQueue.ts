@@ -91,6 +91,7 @@ export class PageRasterQueue {
     delete frame.dataset.raster;
     delete frame.dataset.request;
     delete frame.dataset.renderedPixels;
+    delete frame.dataset.pendingRasterKey;
     frame.removeAttribute("data-raster-visible");
     frame.querySelector(".page-raster-retry")?.remove();
   }

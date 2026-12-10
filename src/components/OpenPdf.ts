@@ -19,13 +19,14 @@ export async function openPdf(path: string) {
   }
 }
 
-export async function pickPdf() {
-  if (editorState.openingFile) return;
+export async function pickPdf(): Promise<string | null> {
+  if (editorState.openingFile) return null;
   try {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const path = await open({ filters: [{ name: "PDF Files", extensions: ["pdf"] }] });
-    if (typeof path === "string") await openPdf(path);
+    return typeof path === "string" ? path : null;
   } catch (error) {
     toast.show({ message: `Could not open the file picker: ${String(error)}`, type: "error" });
+    return null;
   }
 }

@@ -36,6 +36,7 @@ export class ExportPrintModalView {
   private printMargins: HTMLInputElement;
   private printProgressEl: HTMLElement;
   private errorEl: HTMLElement;
+  private operationStatus: HTMLElement;
   private primaryBtn: HTMLButtonElement;
 
   private activeTab: "export" | "print" = "export";
@@ -132,9 +133,10 @@ export class ExportPrintModalView {
             <input type="checkbox" id="ep-print-margins" checked />
             <span>Include print margins</span>
           </label>
-          <p class="doc-hint" id="ep-print-progress">Pages are rasterized with annotations and sent to the system print dialog.</p>
+          <p class="doc-hint" id="ep-print-progress" aria-live="polite">Pages are rasterized with annotations and sent to the system print dialog.</p>
         </section>
 
+        <p class="doc-hint" id="ep-operation-status" role="status"></p>
         <p class="doc-error" id="ep-error" role="alert" hidden></p>
       </div>
       <div class="doc-modal-footer">
@@ -165,6 +167,7 @@ export class ExportPrintModalView {
     this.printMargins = this.dialog.querySelector("#ep-print-margins")!;
     this.printProgressEl = this.dialog.querySelector("#ep-print-progress")!;
     this.errorEl = this.dialog.querySelector("#ep-error")!;
+    this.operationStatus = this.dialog.querySelector("#ep-operation-status")!;
     this.primaryBtn = this.dialog.querySelector("#ep-primary-btn")!;
     this.rangePreviewer = createRangePreviewer(this.rangeStatus);
 
@@ -179,6 +182,10 @@ export class ExportPrintModalView {
 
     this.dialog.addEventListener("click", (e) => {
       if (e.target === this.dialog && !this.busy) this.close();
+    });
+
+    this.dialog.addEventListener("cancel", (e) => {
+      if (this.busy) e.preventDefault();
     });
 
     this.dialog.addEventListener("close", () => {
@@ -239,6 +246,7 @@ export class ExportPrintModalView {
   }
 
   open(initialTab?: "export" | "print") {
+    if (this.dialog.open || this.busy) return;
     if (!editorState.doc || editorState.openingFile) {
       toast.show({ message: "Open a PDF document first.", type: "warning" });
       return;
@@ -327,11 +335,12 @@ export class ExportPrintModalView {
 
   private setBusy(busy: boolean, label?: string) {
     this.busy = busy;
-    this.primaryBtn.disabled = busy;
-    this.browseBtn.disabled = busy;
-    this.tabExportBtn.disabled = busy;
-    this.tabPrintBtn.disabled = busy;
-    this.printMargins.disabled = busy;
+    for (const control of this.dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement>(
+      "button, input, select"
+    )) {
+      control.disabled = busy;
+    }
+    this.operationStatus.textContent = busy ? label ?? "" : "";
     if (busy && label) {
       this.primaryBtn.textContent = label;
     } else {
@@ -352,6 +361,7 @@ export class ExportPrintModalView {
       return;
     }
 
+    this.setBusy(true, "Preparing export...");
     let pages: number[];
     try {
       pages = await resolvePageSelection(
@@ -363,6 +373,7 @@ export class ExportPrintModalView {
       );
     } catch (err) {
       this.setError(err instanceof Error ? err.message : String(err));
+      this.setBusy(false);
       return;
     }
 
@@ -386,6 +397,7 @@ export class ExportPrintModalView {
     if (this.busy || !editorState.doc) return;
     const doc = editorState.doc;
 
+    this.setBusy(true, "Preparing print...");
     let pages: number[];
     try {
       pages = await resolvePageSelection(
@@ -397,11 +409,11 @@ export class ExportPrintModalView {
       );
     } catch (err) {
       this.setError(err instanceof Error ? err.message : String(err));
+      this.setBusy(false);
       return;
     }
 
     const printDpi = Number(this.printDpiSelect.value) || 150;
-    this.setBusy(true, "Preparing...");
 
     const objectUrls: string[] = [];
     const revokeAll = () => {
@@ -437,7 +449,7 @@ export class ExportPrintModalView {
       }
 
       document.body.appendChild(printSheet);
-      await Promise.allSettled(images.map((img) => img.decode()));
+      await Promise.all(images.map((img) => img.decode()));
 
       const cleanup = () => {
         printSheet.remove();

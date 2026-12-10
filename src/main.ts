@@ -16,7 +16,7 @@ import { ShortcutsModalView } from "./components/ShortcutsModal";
 import { SidebarTabsView } from "./components/SidebarTabs";
 import { toast } from "./components/Toast";
 import { ToolbarView } from "./components/Toolbar";
-import { guardedOpenPdf, initWindowCloseGuard } from "./components/UnsavedGuard";
+import { guardedOpenPdf, initWindowCloseGuard, saveCurrentOrSaveAs } from "./components/UnsavedGuard";
 import { openPdf } from "./components/OpenPdf";
 import { initCustomSelects } from "./components/ui/Select";
 import { icon } from "./components/ui/icon";
@@ -415,7 +415,6 @@ function updateStatusBar() {
 function setupAutosave() {
   let currentIntervalSec = editorState.preferences.autosaveIntervalSec;
   let timerId: number | null = null;
-  let saving = false;
 
   const restart = () => {
     if (timerId !== null) {
@@ -424,23 +423,8 @@ function setupAutosave() {
     }
     if (currentIntervalSec <= 0) return;
 
-    timerId = window.setInterval(async () => {
-      if (saving || editorState.openingFile) return;
-      const doc = editorState.doc;
-      if (!doc || !doc.is_dirty || !doc.file_path) return;
-      saving = true;
-      try {
-        await Backend.saveDocument(editorState.preferences.makeBackup);
-        if (editorState.doc === doc) {
-          doc.is_dirty = false;
-          editorState.notify();
-        }
-        toast.show({ message: "Autosaved document.", type: "info", durationMs: 2000 });
-      } catch (err) {
-        console.warn("Autosave failed:", err);
-      } finally {
-        saving = false;
-      }
+    timerId = window.setInterval(() => {
+      void saveCurrentOrSaveAs("autosave");
     }, currentIntervalSec * 1000);
   };
 
@@ -552,6 +536,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("open-page-jump", openStatusPageJump);
   window.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "b" && editorState.doc && !editorState.openingFile) {
       e.preventDefault();
       editorState.setSidebarTab("outline");

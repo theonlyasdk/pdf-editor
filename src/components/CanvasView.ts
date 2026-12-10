@@ -1,3 +1,4 @@
+import { watchDevicePixelRatio } from "./ui/devicePixelRatio";
 import { Copy, Highlighter, ShieldAlert, Strikethrough, Underline } from "lucide";
 import { jumpToPage, showToolMenu } from "./EditorContextMenu";
 import { buildAnnotation, drawingBox, drawingStyle, inkPointsToSvgPath, requestAnnotationText, smoothInkPoints, updateAnnotationRect, type AreaRedactItem, type DrawPoint } from "./drawing";
@@ -142,6 +143,9 @@ export class CanvasViewportView {
       this.scheduleSessionScrollSave();
     }, { passive: true });
     window.addEventListener("resize", () => this.updateTextSelectionPopover(), { passive: true });
+    watchDevicePixelRatio(() => {
+      if (editorState.doc) this.scheduleZoomRaster();
+    });
 
     this.render();
     editorState.subscribe(() => this.render());
@@ -631,6 +635,8 @@ export class CanvasViewportView {
 
     this.bindDrawingOnSvg(svg, pageIndex);
     wrapper.addEventListener("page-raster-ready", () => {
+      wrapper.dataset.rasterKey = wrapper.dataset.pendingRasterKey;
+      delete wrapper.dataset.pendingRasterKey;
       svg.querySelectorAll(".pending-draw-preview").forEach((preview) => preview.remove());
       this.cachePageBitmap(pageIndex, wrapper);
     });
@@ -645,6 +651,7 @@ export class CanvasViewportView {
       canvas.height = cached.canvas.height;
       canvas.getContext("2d", { alpha: false })?.drawImage(cached.canvas, 0, 0);
       wrapper.dataset.raster = "ready";
+      wrapper.dataset.rasterKey = editorState.getPageRasterKey(pageIndex);
       wrapper.dataset.renderedPixels = String(cached.pixels);
     }
 
@@ -940,18 +947,13 @@ export class CanvasViewportView {
     const cached = editorState.preferences.cacheAllPages ? this.persistentPageCache.get(key) : undefined;
     if (cached) {
       const target = frame.querySelector<HTMLCanvasElement>(".pdf-page-canvas");
-      if (target && frame.dataset.raster !== "ready") {
+      if (target && (frame.dataset.raster !== "ready" || frame.dataset.rasterKey !== key)) {
         target.width = cached.canvas.width;
         target.height = cached.canvas.height;
         target.getContext("2d", { alpha: false })?.drawImage(cached.canvas, 0, 0);
         frame.dataset.raster = "ready";
         frame.dataset.rasterKey = key;
         frame.dataset.renderedPixels = String(cached.pixels);
-      }
-      if (cached.pixels >= pixels) {
-        frame.dataset.request = request;
-        frame.dataset.rasterKey = key;
-        return;
       }
     }
 
@@ -966,7 +968,7 @@ export class CanvasViewportView {
 
     if (frame.dataset.request !== request) {
       frame.dataset.request = request;
-      frame.dataset.rasterKey = key;
+      frame.dataset.pendingRasterKey = key;
       const target = frame.querySelector<HTMLCanvasElement>(".pdf-page-canvas");
       if (target) this.raster.add(frame, target, page.index, pixels);
     }

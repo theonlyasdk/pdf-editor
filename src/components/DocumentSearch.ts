@@ -70,6 +70,8 @@ export class DocumentSearchView {
     this.regexInput.addEventListener("change", () => void this.search());
     window.addEventListener("open-document-search", () => this.open());
     window.addEventListener("keydown", (event) => {
+      const insideSearch = event.target instanceof Node && this.dialog.contains(event.target);
+      if (event.defaultPrevented || (document.querySelector("dialog[open]") && !insideSearch)) return;
       if (event.key.toLowerCase() === "f" && (event.ctrlKey || event.metaKey) && editorState.doc && !editorState.openingFile) {
         event.preventDefault();
         event.stopImmediatePropagation();

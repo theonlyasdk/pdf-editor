@@ -10,35 +10,59 @@ import { icon } from "./ui/icon";
 
 export type UnsavedDecision = "save" | "discard" | "cancel";
 
-let activePrompt: Promise<boolean> | null = null;
+let activeSave: Promise<boolean> | null = null;
+let changingDocument = false;
 let bypassWindowClose = false;
 
-export async function saveCurrentOrSaveAs(): Promise<boolean> {
+type SaveMode = "save" | "save-as" | "autosave";
+
+export function saveCurrentOrSaveAs(mode: SaveMode = "save"): Promise<boolean> {
+  return changingDocument ? Promise.resolve(false) : saveDocument(mode);
+}
+
+async function saveDocument(mode: SaveMode): Promise<boolean> {
+  if (activeSave || editorState.openingFile) return false;
   const doc = editorState.doc;
-  if (!doc) return true;
+  if (!doc) return false;
+  if (mode === "autosave" && (!doc.is_dirty || !doc.file_path)) return false;
+  const version = editorState.documentVersion;
+
+  activeSave = (async () => {
+    try {
+      if (doc.file_path && mode !== "save-as") {
+        await Backend.saveDocument(editorState.preferences.makeBackup);
+        if (editorState.doc === doc) {
+          doc.is_dirty = false;
+          editorState.notify();
+        }
+        toast.show(mode === "autosave"
+          ? { message: "Autosaved document.", type: "info", durationMs: 2000 }
+          : { message: STRINGS.toasts.saved, type: "success" });
+      } else {
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        const target = await save({
+          defaultPath: doc.file_path ?? doc.file_name,
+          filters: [{ name: "PDF Document", extensions: ["pdf"] }],
+        });
+        if (!target || editorState.documentVersion !== version) return false;
+        await Backend.saveDocumentAs(target, editorState.preferences.makeBackup);
+        const updated = await Backend.getDocumentState();
+        if (editorState.documentVersion !== version) return false;
+        editorState.updateDocument(updated);
+        toast.show({ message: STRINGS.toasts.savedAs.replace("{path}", target), type: "success" });
+      }
+      return editorState.documentVersion === version && !editorState.doc?.is_dirty;
+    } catch (err) {
+      if (mode === "autosave") console.warn("Autosave failed:", err);
+      else toast.show({ message: `Save failed: ${String(err)}`, type: "error" });
+      return false;
+    }
+  })();
+
   try {
-    if (doc.file_path) {
-      await Backend.saveDocument(editorState.preferences.makeBackup);
-      doc.is_dirty = false;
-      editorState.notify();
-      toast.show({ message: STRINGS.toasts.saved, type: "success" });
-      return true;
-    }
-    const { save } = await import("@tauri-apps/plugin-dialog");
-    const target = await save({
-      filters: [{ name: "PDF Document", extensions: ["pdf"] }],
-    });
-    if (target && typeof target === "string") {
-      await Backend.saveDocumentAs(target, editorState.preferences.makeBackup);
-      const updated = await Backend.getDocumentState();
-      editorState.updateDocument(updated);
-      toast.show({ message: STRINGS.toasts.savedAs.replace("{path}", target), type: "success" });
-      return true;
-    }
-    return false;
-  } catch (err) {
-    toast.show({ message: `Save failed: ${String(err)}`, type: "error" });
-    return false;
+    return await activeSave;
+  } finally {
+    activeSave = null;
   }
 }
 
@@ -102,48 +126,53 @@ export function promptUnsavedDecision(fileName: string): Promise<UnsavedDecision
   });
 }
 
-export async function confirmUnsavedChanges(): Promise<boolean> {
-  if (!editorState.doc?.is_dirty) return true;
-  if (activePrompt) return activePrompt;
-
-  activePrompt = (async () => {
-    const decision = await promptUnsavedDecision(editorState.doc?.file_name ?? STRINGS.app.untitled);
-    if (decision === "discard") return true;
-    if (decision === "save") return saveCurrentOrSaveAs();
-    return false;
-  })();
-
+export async function runDocumentAction(action: () => Promise<void>): Promise<void> {
+  if (changingDocument || editorState.openingFile) return;
+  changingDocument = true;
   try {
-    return await activePrompt;
+    await action();
   } finally {
-    activePrompt = null;
+    changingDocument = false;
   }
 }
 
-export async function guardedOpenPdf(path: string): Promise<void> {
-  if (!(await confirmUnsavedChanges())) return;
-  await openPdf(path);
+export async function confirmUnsavedChanges(): Promise<boolean> {
+  if (activeSave) await activeSave;
+  if (!editorState.doc?.is_dirty) return true;
+  const decision = await promptUnsavedDecision(editorState.doc.file_name);
+  if (decision === "discard") return true;
+  if (decision === "save") return saveDocument("save");
+  return false;
 }
 
-export async function guardedPickPdf(): Promise<void> {
-  if (!(await confirmUnsavedChanges())) return;
-  await pickPdf();
+export function guardedOpenPdf(path: string): Promise<void> {
+  return runDocumentAction(async () => {
+    if (await confirmUnsavedChanges()) await openPdf(path);
+  });
 }
 
-export async function guardedNewDocument(): Promise<void> {
-  if (!(await confirmUnsavedChanges())) return;
-  try {
-    const doc = await Backend.newDocument();
-    editorState.setDocument(doc);
-  } catch (err) {
-    toast.show({ message: String(err), type: "error" });
-  }
+export function guardedPickPdf(): Promise<void> {
+  return runDocumentAction(async () => {
+    const path = await pickPdf();
+    if (path && await confirmUnsavedChanges()) await openPdf(path);
+  });
 }
 
-export async function guardedCloseDocument(): Promise<void> {
-  if (!editorState.doc) return;
-  if (!(await confirmUnsavedChanges())) return;
-  editorState.setDocument(null);
+export function guardedNewDocument(): Promise<void> {
+  return runDocumentAction(async () => {
+    if (!(await confirmUnsavedChanges())) return;
+    try {
+      editorState.setDocument(await Backend.newDocument());
+    } catch (err) {
+      toast.show({ message: String(err), type: "error" });
+    }
+  });
+}
+
+export function guardedCloseDocument(): Promise<void> {
+  return runDocumentAction(async () => {
+    if (editorState.doc && await confirmUnsavedChanges()) editorState.setDocument(null);
+  });
 }
 
 export function initWindowCloseGuard() {
@@ -159,16 +188,17 @@ export function initWindowCloseGuard() {
 
   const win = getCurrentWindow();
   void win.onCloseRequested(async (event) => {
-    if (bypassWindowClose || !editorState.doc?.is_dirty) return;
+    if (bypassWindowClose) return;
+    if (!changingDocument && !editorState.openingFile && !activeSave && !editorState.doc?.is_dirty) return;
     event.preventDefault();
-    const proceed = await confirmUnsavedChanges();
-    if (proceed) {
+    await runDocumentAction(async () => {
+      if (!(await confirmUnsavedChanges())) return;
       bypassWindowClose = true;
       try {
         await win.close();
       } catch {
         await win.destroy();
       }
-    }
+    });
   });
 }
