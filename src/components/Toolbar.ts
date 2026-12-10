@@ -283,6 +283,10 @@ export class ToolbarView {
     }
     this.lastActionKey = actionKey;
 
+    const focusedButton = document.activeElement instanceof HTMLButtonElement &&
+      this.actionToolbarElement.contains(document.activeElement) ? document.activeElement : null;
+    const focusedTool = focusedButton?.dataset.tool;
+    const focusedId = focusedButton?.id;
     this.actionToolbarElement.innerHTML = `
       <div class="tool-group">
         <!-- Select & Pan -->
@@ -293,6 +297,21 @@ export class ToolbarView {
           ${icon(Hand)}
         </button>
 
+        <div class="tool-separator"></div>
+
+        <!-- Text -->
+        <button class="ui-button ui-button--tool ${t === "freeText" ? "active" : ""}" data-tool="freeText" title="${STRINGS.tools.freeText} (T)">
+          ${icon(Type)}
+          <span>Add text</span>
+        </button>
+        <button class="ui-button ui-button--tool ${t === "stickyNote" ? "active" : ""}" data-tool="stickyNote" title="${STRINGS.tools.stickyNote}">
+          ${icon(MessageSquare)}
+        </button>
+
+        <button class="ui-button ui-button--tool text-destructive ${t === "trueRedact" ? "active" : ""}" data-tool="trueRedact" title="${STRINGS.tools.trueRedact}">
+          ${icon(ShieldAlert)}
+          <span class="text-xs font-semibold">Redact</span>
+        </button>
         <div class="tool-separator"></div>
 
         <!-- Markup -->
@@ -307,16 +326,6 @@ export class ToolbarView {
         </button>
         <button class="ui-button ui-button--tool ${t === "strikeout" ? "active" : ""}" data-tool="strikeout" title="${STRINGS.tools.strikeout}">
           ${icon(Strikethrough)}
-        </button>
-
-        <div class="tool-separator"></div>
-
-        <!-- Text -->
-        <button class="ui-button ui-button--tool ${t === "freeText" ? "active" : ""}" data-tool="freeText" title="${STRINGS.tools.freeText} (T)">
-          ${icon(Type)}
-        </button>
-        <button class="ui-button ui-button--tool ${t === "stickyNote" ? "active" : ""}" data-tool="stickyNote" title="${STRINGS.tools.stickyNote}">
-          ${icon(MessageSquare)}
         </button>
 
         <div class="tool-separator"></div>
@@ -351,10 +360,6 @@ export class ToolbarView {
         <button class="ui-button ui-button--tool ${t === "coverErase" ? "active" : ""}" data-tool="coverErase" title="${STRINGS.tools.coverErase}">
           ${icon(Eraser)}
           <span class="text-xs">Cover</span>
-        </button>
-        <button class="ui-button ui-button--tool text-destructive ${t === "trueRedact" ? "active" : ""}" data-tool="trueRedact" title="${STRINGS.tools.trueRedact}">
-          ${icon(ShieldAlert)}
-          <span class="text-xs font-semibold">Redact text</span>
         </button>
 
         <div class="tool-separator"></div>
@@ -398,6 +403,14 @@ export class ToolbarView {
     this.labelButtons(this.actionToolbarElement);
     this.bindActionToolbarEvents();
     this.syncActionToolbarOverflow();
+    const restoredFocus = focusedTool
+      ? this.actionToolbarElement.querySelector<HTMLButtonElement>('[data-tool="' + focusedTool + '"]')
+      : focusedId ? document.getElementById(focusedId) : null;
+    if (restoredFocus?.classList.contains("action-overflow-hidden")) {
+      this.actionToolbarElement.querySelector<HTMLElement>("#btn-action-overflow")?.focus({ preventScroll: true });
+    } else {
+      restoredFocus?.focus({ preventScroll: true });
+    }
   }
 
   private syncActionToolbarOverflow() {

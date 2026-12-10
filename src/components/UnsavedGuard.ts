@@ -51,6 +51,9 @@ async function saveDocument(mode: SaveMode): Promise<boolean> {
         editorState.updateDocument(updated);
         toast.show({ message: STRINGS.toasts.savedAs.replace("{path}", target), type: "success" });
       }
+      if (mode !== "autosave" && editorState.pendingRedactions.length) {
+        toast.show({ message: "Pending redaction marks are temporary. Apply them before saving a redacted PDF.", type: "warning" });
+      }
       return editorState.documentVersion === version && !editorState.doc?.is_dirty;
     } catch (err) {
       if (mode === "autosave") console.warn("Autosave failed:", err);

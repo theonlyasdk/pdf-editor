@@ -192,7 +192,7 @@ export function buildAnnotation(tool: ToolType, page: number, points: DrawPoint[
   const finalPoints = tool === "pen" ? smoothInkPoints(points) : points;
   let rect = drawingBox(finalPoints, ["Ink", "Line", "Arrow"].includes(type) ? width : 0);
   if (type === "FreeText" || type === "StickyNote" || type === "Stamp") {
-    rect = { ...finalPoints[0], width: type === "StickyNote" ? 22 : 168, height: type === "StickyNote" ? 22 : type === "Stamp" ? 40 : Math.max(32, (text?.split("\n").length || 1) * settings.fontSize * 1.2 + 10) };
+    rect = { x: finalPoints[0].x, y: finalPoints[0].y, width: type === "StickyNote" ? 22 : 168, height: type === "StickyNote" ? 22 : type === "Stamp" ? 40 : Math.max(32, (text?.split("\n").length || 1) * settings.fontSize * 1.2 + 10) };
   }
 
   return {
@@ -207,27 +207,93 @@ export function buildAnnotation(tool: ToolType, page: number, points: DrawPoint[
   };
 }
 
-export function requestAnnotationText(title: string): Promise<string | null> {
+export function pendingRedactionAt(
+  items: AreaRedactItem[],
+  page: number,
+  { x, y }: DrawPoint
+): AreaRedactItem | undefined {
+  return items.findLast(({ page_index, rect }) =>
+    page_index === page && x >= rect.x && x <= rect.x + rect.width &&
+    y >= rect.y && y <= rect.y + rect.height);
+}
+
+export function sizeTextBox(rect: PageBox, page: Pick<PageBox, "width" | "height">, text: string, fontSize: number): PageBox {
+  const lines = text.split("\n");
+  const longestLine = lines.reduce((longest, line) => Math.max(longest, line.length), 0);
+  const width = Math.min(page.width, Math.max(rect.width, longestLine * fontSize * 0.7 + 8));
+  const height = Math.min(page.height, Math.max(rect.height, lines.length * fontSize * 1.2 + 10));
+  return {
+    x: Math.max(0, Math.min(rect.x, page.width - width)),
+    y: Math.max(0, Math.min(rect.y, page.height - height)),
+    width,
+    height,
+  };
+}
+
+export function requestAnnotationText(
+  title: string,
+  action = "Add",
+  initialText = "",
+  save?: (text: string) => Promise<void>,
+): Promise<string | null> {
   const dialog = document.createElement("dialog");
   dialog.className = "annotation-text-dialog";
   dialog.setAttribute("aria-label", title);
   dialog.innerHTML = `
     <form method="dialog">
-      <label for="annotation-text"></label>
+      <h2 class="font-semibold"></h2>
+      <label for="annotation-text">Text</label>
       <textarea class="ui-input" id="annotation-text" rows="3" required autofocus></textarea>
+      <p role="alert" class="text-destructive" hidden></p>
       <div class="annotation-text-actions">
         <button class="ui-button ui-button--outline" type="button">Cancel</button>
         <button class="ui-button ui-button--default" value="add">Add</button>
       </div>
     </form>`;
-  dialog.querySelector("label")!.textContent = title;
-  dialog.querySelector('button[type="button"]')!.addEventListener("click", () => dialog.close());
-  document.body.appendChild(dialog);
-  dialog.showModal();
+  dialog.querySelector("h2")!.textContent = title;
+  dialog.querySelector<HTMLButtonElement>('button[value="add"]')!.textContent = action;
+  const input = dialog.querySelector<HTMLTextAreaElement>("textarea")!;
+  input.value = initialText;
+  const cancel = dialog.querySelector<HTMLButtonElement>('button[type="button"]')!;
+  const submit = dialog.querySelector<HTMLButtonElement>('button[value="add"]')!;
+  const error = dialog.querySelector<HTMLElement>("[role=alert]")!;
+  const form = dialog.querySelector("form")!;
+  let saving = false;
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", (event) => {
+    if (saving) event.preventDefault();
+  });
+  if (save) {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text || saving) return;
+      saving = true;
+      cancel.disabled = submit.disabled = input.readOnly = true;
+      error.hidden = true;
+      submit.textContent = "Saving text...";
+      try {
+        await save(text);
+        dialog.close("add");
+      } catch (reason) {
+        error.textContent = "Could not save text: " + String(reason);
+        error.hidden = false;
+      } finally {
+        saving = false;
+        cancel.disabled = submit.disabled = input.readOnly = false;
+        submit.textContent = action;
+        if (dialog.open) input.focus();
+      }
+    });
+  }
   return new Promise((resolve) => {
     dialog.addEventListener("close", () => {
-      resolve(dialog.returnValue === "add" ? dialog.querySelector("textarea")!.value.trim() : null);
+      const text = dialog.returnValue === "add" ? input.value.trim() : "";
       dialog.remove();
+      resolve(text || null);
     }, { once: true });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    input.focus();
   });
 }

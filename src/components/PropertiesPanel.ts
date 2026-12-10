@@ -1,4 +1,5 @@
 import { Copy, Lock, PanelRightClose, PenTool, Scissors, Trash2, Unlock, X } from "lucide";
+import { applyMarkedRedactions } from "./EditingActions";
 import { STRINGS } from "../i18n/strings";
 import { Backend } from "../ipc/backend";
 import { editorState } from "../state/editorState";
@@ -196,7 +197,7 @@ export class PropertiesPanelView {
     let bodyHtml = "";
 
     if (tool === "select" && selectedAnnot) {
-      headerBadge = `<span class="ui-badge ui-badge--accent text-xs">${escapeHtml(selectedAnnot.annot_type)}</span>`;
+      headerBadge = `<span class="ui-badge ui-badge--accent text-xs">${selectedAnnot.annot_type === "FreeText" ? "Text" : escapeHtml(selectedAnnot.annot_type)}</span>`;
       bodyHtml = this.renderSelectedAnnotationInspector(selectedAnnot);
     } else if (tool === "pen" || tool === "highlighter") {
       bodyHtml = `
@@ -304,24 +305,24 @@ export class PropertiesPanelView {
       bodyHtml = `
         <div class="property-group">
           <div class="flex items-center justify-between">
-            <label class="property-label mb-0">Area Redaction Queue</label>
-            <span class="ui-badge tabular-nums" style="font-size:11px;">${pending.length} queued</span>
+            <label class="property-label mb-0">Pending redactions</label>
+            <span class="ui-badge tabular-nums" style="font-size:11px;">${pending.length} pending</span>
           </div>
-          <p class="text-xs text-muted-foreground">Drag rectangles on any page to mark areas for permanent redaction.</p>
+          <p class="text-xs text-muted-foreground">Drag over content to mark it. Apply redactions to remove it permanently, then save.</p>
           ${
             pending.length === 0
-              ? `<div class="rounded-md border border-border p-2 text-xs text-muted-foreground">No areas queued yet.</div>`
+              ? `<div class="rounded-md border border-border p-2 text-xs text-muted-foreground">No pending marks.</div>`
               : `<div class="flex flex-col gap-1 max-h-48 overflow-y-auto">
                   ${pending
                     .map(
                       (item, idx) => `
                         <div class="flex items-center justify-between gap-1 rounded-md border border-border px-2 py-1 text-xs">
-                          <button type="button" class="text-left truncate flex-1 cursor-pointer" data-jump-redact="${item.page_index}" title="Jump to page ${item.page_index + 1}">
+                          <button type="button" class="text-left truncate flex-1 cursor-pointer" data-jump-redact="${idx}" title="Jump to page ${item.page_index + 1}">
                             <span class="font-semibold text-destructive">#${idx + 1}</span>
                             <span class="tabular-nums">P.${item.page_index + 1} · ${formatMeasurement(item.rect.width, unit)} × ${formatMeasurement(item.rect.height, unit)}</span>
                           </button>
-                          <button type="button" class="ui-button ui-button--tool" style="height:22px;min-width:22px;padding:0;" data-remove-redact="${idx}" aria-label="Remove redaction ${idx + 1}">
-                            ${icon(X, 12)}
+                          <button type="button" class="ui-button ui-button--outline ui-button--sm" data-remove-redact="${idx}" aria-label="Remove pending mark ${idx + 1}">
+                            Remove
                           </button>
                         </div>
                       `,
@@ -330,10 +331,10 @@ export class PropertiesPanelView {
                 </div>
                 <div class="grid gap-1.5 mt-1">
                   <button type="button" class="ui-button ui-button--destructive ui-button--sm" id="btn-apply-area-redactions">
-                    Apply All Redactions (${pending.length})
+                    Apply redactions (${pending.length})
                   </button>
                   <button type="button" class="ui-button ui-button--outline ui-button--sm" id="btn-clear-area-redactions">
-                    Clear Queue
+                    Remove all marks
                   </button>
                 </div>`
           }
@@ -786,7 +787,10 @@ export class PropertiesPanelView {
     // Area redaction queue handlers
     this.element.querySelectorAll<HTMLButtonElement>("[data-jump-redact]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const pageIndex = Number(btn.dataset.jumpRedact);
+        const item = editorState.pendingRedactions[Number(btn.dataset.jumpRedact)];
+        if (!item) return;
+        const pageIndex = item.page_index;
+        editorState.selectPendingRedaction(item);
         editorState.setCurrentPage(pageIndex);
         window.dispatchEvent(new CustomEvent("jump-to-page", { detail: { pageIndex } }));
       });
@@ -800,23 +804,8 @@ export class PropertiesPanelView {
     this.element.querySelector("#btn-clear-area-redactions")?.addEventListener("click", () => {
       extState.clearPendingRedactions?.();
     });
-    this.element.querySelector("#btn-apply-area-redactions")?.addEventListener("click", async () => {
-      const items = [...(extState.pendingRedactions ?? [])];
-      if (!items.length || !editorState.doc) return;
-      const btn = this.element.querySelector<HTMLButtonElement>("#btn-apply-area-redactions");
-      if (btn) btn.disabled = true;
-      const version = editorState.documentVersion;
-      try {
-        const updated = await backend.applyAreaRedactions(items);
-        if (editorState.documentVersion === version) {
-          extState.clearPendingRedactions?.();
-          editorState.updateDocument(updated);
-        }
-        toast.show({ message: `Applied ${items.length} area redaction(s).`, type: "success" });
-      } catch (error) {
-        if (btn) btn.disabled = false;
-        toast.show({ message: String(error), type: "error" });
-      }
+    this.element.querySelector("#btn-apply-area-redactions")?.addEventListener("click", () => {
+      void applyMarkedRedactions();
     });
 
     const redactForm = this.element.querySelector<HTMLFormElement>("#redact-text-form");

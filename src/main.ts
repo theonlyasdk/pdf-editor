@@ -7,6 +7,7 @@ import { CanvasViewportView } from "./components/CanvasView";
 import { CommandPaletteView } from "./components/CommandPalette";
 import { DocumentSearchView } from "./components/DocumentSearch";
 import { jumpToPage } from "./components/EditorContextMenu";
+import { initEditingActions } from "./components/EditingActions";
 import { EmptyStateView } from "./components/EmptyState";
 import { importDroppedImages } from "./components/ImageImportModal";
 import { PageFiltersModalView } from "./components/PageFiltersModal";
@@ -509,6 +510,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const emptyStateEl = document.getElementById("empty-state-container")!;
 
   new ToolbarView(headerEl, toolbarEl);
+  initEditingActions(document.getElementById("editing-actions")!);
   new SidebarTabsView(railEl);
   new CanvasViewportView(viewportEl);
   new PropertiesPanelView(propertiesEl);

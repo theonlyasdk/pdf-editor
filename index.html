@@ -32,6 +32,14 @@
       <!-- Secondary Slim Action Toolbar -->
       <nav id="action-toolbar" style="display: none" class="action-toolbar" role="toolbar" aria-label="Editor Tools"></nav>
 
+      <div id="editing-actions" class="editing-actions" hidden>
+        <span id="editing-hint" role="status"></span>
+        <button type="button" class="ui-button ui-button--default ui-button--sm" id="edit-selected-text" hidden>Edit text</button>
+        <button type="button" class="ui-button ui-button--outline ui-button--sm" id="delete-selected-text" hidden>Delete text</button>
+        <button type="button" class="ui-button ui-button--outline ui-button--sm" id="remove-selected-mark" hidden>Remove mark</button>
+        <button type="button" class="ui-button ui-button--destructive ui-button--sm" id="apply-pending-marks" hidden>Apply redactions...</button>
+      </div>
+
       <!-- Main Workspace (Three-panel layout) -->
       <main class="main-workspace" role="main">
         <!-- Left Thumbnail Rail -->

@@ -26,7 +26,7 @@ export const STRINGS = {
   tools: {
     select: "Select",
     hand: "Hand tool",
-    freeText: "Free Text Box",
+    freeText: "Add text",
     stickyNote: "Sticky Note",
     highlight: "Highlight",
     underline: "Underline",
@@ -40,7 +40,7 @@ export const STRINGS = {
     arrow: "Arrow",
     stamp: "Stamp",
     coverErase: "Cover Eraser",
-    trueRedact: "Redact text",
+    trueRedact: "Redact",
     crop: "Crop Pages",
   },
   viewModes: {

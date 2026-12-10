@@ -65,6 +65,7 @@ class EditorState {
   activeSidebarTab: SidebarTab = "thumbnails";
   propertiesCollapsed: boolean = false;
   pendingRedactions: AreaRedactItem[] = [];
+  selectedPendingRedaction: AreaRedactItem | null = null;
   pendingScrollRestore: { scrollTop: number; scrollLeft: number } | null = null;
   private lastScrollTop = 0;
   private lastScrollLeft = 0;
@@ -236,6 +237,7 @@ class EditorState {
     this.selectedPages.clear();
     this.selectedAnnotationId = null;
     this.pendingRedactions = [];
+    this.selectedPendingRedaction = null;
     this.currentPage = 0;
     this.cropBox = null;
     this.pendingScrollRestore = null;
@@ -517,17 +519,37 @@ class EditorState {
 
   addPendingRedaction(item: AreaRedactItem) {
     this.pendingRedactions = [...this.pendingRedactions, item];
+    this.selectedPendingRedaction = item;
+    this.selectedAnnotationId = null;
+    this.notify();
+  }
+
+  selectPendingRedaction(item: AreaRedactItem | null) {
+    if (item && !this.pendingRedactions.includes(item)) return;
+    if (item === this.selectedPendingRedaction && (!item || !this.selectedAnnotationId)) return;
+    this.selectedPendingRedaction = item;
+    if (item) this.selectedAnnotationId = null;
     this.notify();
   }
 
   removePendingRedaction(index: number) {
-    this.pendingRedactions = this.pendingRedactions.filter((_, i) => i !== index);
+    const item = this.pendingRedactions[index];
+    if (item) this.removeAppliedRedactions([item]);
+  }
+
+  removeAppliedRedactions(items: AreaRedactItem[]) {
+    const removed = new Set(items);
+    this.pendingRedactions = this.pendingRedactions.filter((item) => !removed.has(item));
+    if (this.selectedPendingRedaction && removed.has(this.selectedPendingRedaction)) {
+      this.selectedPendingRedaction = null;
+    }
     this.notify();
   }
 
   clearPendingRedactions() {
     if (this.pendingRedactions.length === 0) return;
     this.pendingRedactions = [];
+    this.selectedPendingRedaction = null;
     this.notify();
   }
 
@@ -576,6 +598,7 @@ class EditorState {
   selectAnnotation(id: string | null) {
     if (this.selectedAnnotationId === id) return;
     this.selectedAnnotationId = id;
+    if (id) this.selectedPendingRedaction = null;
     this.notify();
   }
 

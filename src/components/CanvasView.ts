@@ -1,7 +1,8 @@
 import { watchDevicePixelRatio } from "./ui/devicePixelRatio";
 import { Copy, Highlighter, ShieldAlert, Strikethrough, Underline } from "lucide";
-import { jumpToPage, showToolMenu } from "./EditorContextMenu";
-import { buildAnnotation, drawingBox, drawingStyle, inkPointsToSvgPath, requestAnnotationText, smoothInkPoints, updateAnnotationRect, type AreaRedactItem, type DrawPoint } from "./drawing";
+import { editTextAnnotation } from "./EditingActions";
+import { jumpToPage, showContextMenu, showToolMenu } from "./EditorContextMenu";
+import { buildAnnotation, drawingBox, drawingStyle, inkPointsToSvgPath, pendingRedactionAt, requestAnnotationText, sizeTextBox, smoothInkPoints, updateAnnotationRect, type AreaRedactItem, type DrawPoint } from "./drawing";
 import { computeFitZoom, formatUnitValue, resizeCrop } from "./cropGeometry";
 import { clearPendingPlacement, getPendingPlacement } from "./SignatureModal";
 import { icon } from "./ui/icon";
@@ -130,6 +131,34 @@ export class CanvasViewportView {
     });
     this.element.className = "canvas-viewport";
     this.element.tabIndex = 0;
+    this.element.setAttribute("aria-describedby", "editing-hint");
+    this.element.addEventListener("keydown", async (event) => {
+      if (event.target !== this.element || event.key !== "Enter" || editorState.activeTool !== "freeText" ||
+          this.committingDraw || !editorState.doc || editorState.openingFile) return;
+      const index = editorState.currentPage;
+      const frame = this.ensurePageHydrated(index);
+      const page = editorState.doc.pages[index];
+      if (!frame || !page) return;
+      const bounds = frame.getBoundingClientRect();
+      const visible = this.element.getBoundingClientRect();
+      const left = Math.max(visible.left, bounds.left);
+      const right = Math.min(visible.right, bounds.right);
+      const top = Math.max(visible.top, bounds.top);
+      const bottom = Math.min(visible.bottom, bounds.bottom);
+      const point = left < right && top < bottom
+        ? {
+            x: ((left + right) / 2 - bounds.left) * page.width / bounds.width,
+            y: ((top + bottom) / 2 - bounds.top) * page.height / bounds.height,
+          }
+        : { x: page.width / 2, y: page.height / 2 };
+      event.preventDefault();
+      this.committingDraw = true;
+      try {
+        await this.placeFreeText(index, point, editorState.documentVersion);
+      } finally {
+        this.committingDraw = false;
+      }
+    });
 
     this.pagesContainer = document.createElement("div");
     this.pagesContainer.className = "canvas-pages-container";
@@ -155,6 +184,16 @@ export class CanvasViewportView {
       if (!editorState.doc) return;
       const page = (event.target as Element).closest<HTMLElement>(".pdf-page-wrapper")?.dataset.pageIndex;
       const index = page === undefined ? undefined : Number(page);
+      const mark = index !== undefined ? this.redactionAt(event, index) : undefined;
+      if (mark) {
+        editorState.selectPendingRedaction(mark);
+        showContextMenu(event, "Pending redaction", [{
+          label: "Remove pending mark",
+          destructive: true,
+          run: () => editorState.removePendingRedaction(editorState.pendingRedactions.indexOf(mark)),
+        }]);
+        return;
+      }
       showToolMenu(event, index, index === undefined ? undefined : this.annotationAt(event, index));
     });
     window.addEventListener("document-search-result", (event) => {
@@ -490,7 +529,7 @@ export class CanvasViewportView {
       if (!this.isWheelZooming && !this.gridSmoothZoomRaf) {
         this.syncVirtualWindow(this.getRasterZoom());
       }
-      const gridFastState = `${editorState.activeTool}:${editorState.activeTool === "crop" ? editorState.currentPage : ""}:${editorState.selectedAnnotationId ?? ""}:${editorState.cropRotation}:${editorState.toolSettings.cropRatioMode}:${editorState.cropBox ? `${editorState.cropBox.x},${editorState.cropBox.y},${editorState.cropBox.width},${editorState.cropBox.height}` : ""}:${extState.pendingRedactions?.length ?? 0}:${this.appliedGridColumns}`;
+      const gridFastState = `${editorState.activeTool}:${editorState.activeTool === "crop" ? editorState.currentPage : ""}:${editorState.selectedAnnotationId ?? ""}:${editorState.cropRotation}:${editorState.toolSettings.cropRatioMode}:${editorState.cropBox ? `${editorState.cropBox.x},${editorState.cropBox.y},${editorState.cropBox.width},${editorState.cropBox.height}` : ""}:${editorState.pendingRedactions.length}:${editorState.selectedPendingRedaction ? editorState.pendingRedactions.indexOf(editorState.selectedPendingRedaction) : -1}:${this.appliedGridColumns}`;
       if (this.lastGridFastState === gridFastState) {
         return;
       }
@@ -1503,6 +1542,13 @@ export class CanvasViewportView {
     editorState.setTool("select");
   }
 
+  private redactionAt(event: MouseEvent, page: number) {
+    const matrix = this.pagesContainer.querySelector<SVGSVGElement>(`#pdf-page-${page} svg`)?.getScreenCTM();
+    if (!matrix) return;
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    return pendingRedactionAt(editorState.pendingRedactions, page, point);
+  }
+
   private annotationAt(event: MouseEvent, page: number) {
     const svg = this.pagesContainer.querySelector<SVGSVGElement>(`#pdf-page-${page} svg`);
     const matrix = svg?.getScreenCTM();
@@ -1547,36 +1593,81 @@ export class CanvasViewportView {
     void annot;
   }
 
+  private async placeFreeText(pageIndex: number, point: DrawPoint, documentVersion: number) {
+    let placedId: string | null = null;
+    await requestAnnotationText("Add text", "Place text", "", async (text) => {
+      const page = editorState.doc?.pages[pageIndex];
+      if (!page || editorState.documentVersion !== documentVersion) throw new Error("The document changed.");
+      const annotation = buildAnnotation("freeText", pageIndex, [point], editorState.toolSettings, text)!;
+      annotation.rect = sizeTextBox(annotation.rect, page, text, editorState.toolSettings.fontSize);
+      const updated = await Backend.addAnnotation(annotation);
+      if (editorState.documentVersion === documentVersion) {
+        editorState.updateDocument(updated);
+        placedId = annotation.id;
+      }
+    });
+    if (placedId && editorState.documentVersion === documentVersion) {
+      editorState.setTool("select");
+      editorState.selectAnnotation(placedId);
+      this.element.focus({ preventScroll: true });
+    }
+  }
+
   private bindDrawingOnSvg(svg: SVGSVGElement, pageIndex: number) {
     const pointAt = (event: PointerEvent) => {
       const page = editorState.doc!.pages[pageIndex];
       const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
       return { x: Math.max(0, Math.min(page.width, point.x)), y: Math.max(0, Math.min(page.height, point.y)) };
     };
+    const wrapper = svg.parentElement!;
+    wrapper.onpointerdown = (event) => {
+      const tool = editorState.activeTool;
+      if (event.button || tool !== "select" || editorState.viewMode === "grid") return;
+      if ((event.target as Element).closest("a, button, input, textarea, select")) return;
+      const mark = this.redactionAt(event, pageIndex);
+      if (mark) {
+        event.preventDefault();
+        editorState.selectPendingRedaction(mark);
+        return;
+      }
+      editorState.selectPendingRedaction(null);
+      editorState.setCurrentPage(pageIndex);
+      const hit = this.annotationAt(event, pageIndex) ?? null;
+      editorState.selectAnnotation(hit?.id ?? null);
+      if (hit && !this.annotDrag && !this.committingDraw) {
+        event.preventDefault();
+        event.stopPropagation();
+        svg.setPointerCapture(event.pointerId);
+        this.annotDrag = {
+          pointer: event.pointerId,
+          svg,
+          page: pageIndex,
+          annot: hit,
+          startPt: pointAt(event),
+          origRect: { ...hit.rect },
+          previewRect: { ...hit.rect },
+          moved: false,
+          lockedWarned: false,
+        };
+        if (!hit.locked) svg.style.cursor = "grabbing";
+      }
+    };
+    wrapper.ondblclick = (event) => {
+      if (editorState.activeTool !== "select") return;
+      const hit = this.annotationAt(event, pageIndex);
+      if (hit?.annot_type !== "FreeText") return;
+      event.preventDefault();
+      void editTextAnnotation(hit);
+    };
     svg.addEventListener("pointerdown", async (event) => {
       const tool = editorState.activeTool;
-      if (!event.button && tool === "select" && editorState.viewMode !== "grid") {
-        editorState.setCurrentPage(pageIndex);
-        const hit = this.annotationAt(event, pageIndex) ?? null;
-        editorState.selectAnnotation(hit?.id ?? null);
-        if (hit && !this.annotDrag && !this.committingDraw) {
+      if (!event.button && tool === "trueRedact") {
+        const mark = this.redactionAt(event, pageIndex);
+        if (mark) {
           event.preventDefault();
-          event.stopPropagation();
-          svg.setPointerCapture(event.pointerId);
-          this.annotDrag = {
-            pointer: event.pointerId,
-            svg,
-            page: pageIndex,
-            annot: hit,
-            startPt: pointAt(event),
-            origRect: { ...hit.rect },
-            previewRect: { ...hit.rect },
-            moved: false,
-            lockedWarned: false,
-          };
-          if (!hit.locked) svg.style.cursor = "grabbing";
+          editorState.selectPendingRedaction(mark);
+          return;
         }
-        return;
       }
       const placement = tool === "stamp" ? getPendingPlacement() : null;
       if (!event.button && placement && editorState.viewMode !== "grid") {
@@ -1725,9 +1816,14 @@ export class CanvasViewportView {
           return;
         }
 
+        if (tool === "freeText") {
+          await this.placeFreeText(pageIndex, points[0], documentVersion);
+          preview?.remove();
+          return;
+        }
         let text: string | null = null;
-        if (tool === "freeText" || tool === "stickyNote") {
-          text = await requestAnnotationText(tool === "freeText" ? "Add text" : "Add a note");
+        if (tool === "stickyNote") {
+          text = await requestAnnotationText("Add a note", "Add note");
           if (!text) { preview?.remove(); return; }
         } else if (tool === "stamp") {
           text = editorState.toolSettings.stampText;
@@ -2573,8 +2669,9 @@ export class CanvasViewportView {
         rect.setAttribute("height", String(item.rect.height));
         rect.setAttribute("fill", "rgba(220, 38, 38, 0.18)");
         rect.setAttribute("stroke", "#dc2626");
-        rect.setAttribute("stroke-width", "2");
-        rect.setAttribute("stroke-dasharray", "6 3");
+        const selected = item === editorState.selectedPendingRedaction;
+        rect.setAttribute("stroke-width", selected ? "3.5" : "2");
+        rect.setAttribute("stroke-dasharray", selected ? "none" : "6 3");
         rect.setAttribute("vector-effect", "non-scaling-stroke");
         group.appendChild(rect);
 
@@ -2584,7 +2681,7 @@ export class CanvasViewportView {
         label.setAttribute("fill", "#dc2626");
         label.setAttribute("font-size", "10");
         label.setAttribute("font-weight", "700");
-        label.textContent = `#${index + 1}`;
+        label.textContent = "Pending " + (index + 1);
         group.appendChild(label);
       }
       svg.appendChild(group);

@@ -22,6 +22,7 @@ import {
   ZoomOut,
   type IconNode,
 } from "lucide";
+import { deleteEditedAnnotation, editTextAnnotation } from "./EditingActions";
 import { STRINGS } from "../i18n/strings";
 import { Backend } from "../ipc/backend";
 import { editorState } from "../state/editorState";
@@ -152,14 +153,15 @@ export function showToolMenu(event: MouseEvent, page?: number, annotation?: Anno
   const actions: MenuAction[] = [];
 
   if (annotation) {
+    if (annotation.annot_type === "FreeText") {
+      actions.push({ label: "Edit text", disabled: annotation.locked, run: () => editTextAnnotation(annotation) });
+    }
     actions.push({
-      label: "Delete annotation",
+      label: annotation.annot_type === "FreeText" ? "Delete text" : "Delete annotation",
       icon: Trash2,
+      disabled: annotation.locked,
       destructive: true,
-      run: async () => {
-        const updated = await Backend.deleteAnnotation(annotation.page_index, annotation.id);
-        editorState.updateDocument(updated);
-      },
+      run: () => deleteEditedAnnotation(annotation),
     });
   }
 
